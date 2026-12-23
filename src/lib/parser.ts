@@ -2,6 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Category, ImportCandidate, Transaction } from '../types'
 import { classify, isLikelyDuplicate } from './finance'
+import { learnedCategory } from './classification'
 import { parseBankAmount, parseBankDate } from './bank-parser'
 import { groupPdfTextRows, type PositionedPdfText } from './pdf-layout'
 import { ensureReadableStreamAsyncIterator } from './stream-polyfill'
@@ -73,8 +74,9 @@ export async function parseCsv(file:File,accountId:string,categories:Category[],
     if(amtI>=0)amount=parseBankAmount(cells[amtI]||'')
     else { const cr=parseBankAmount(cells[creditI]||''); const db=parseBankAmount(cells[debitI]||''); amount=Number.isFinite(cr)&&cr!==0?Math.abs(cr):Number.isFinite(db)?-Math.abs(db):NaN }
     if(!Number.isFinite(amount))continue
-    const category=classify(description,amount,categories)!; const type=category.type==='transfer'?'transfer':amount>=0?'income':'expense'
-    const candidate={id:uuid(),date,description,amount,type,categoryId:category.id,accountId,confidence:0.92,duplicate:false,selected:true} as ImportCandidate
+    const base=classify(description,amount,categories)!; const type=base.type==='transfer'?'transfer':amount>=0?'income':'expense'
+    const learned=learnedCategory(description,type,categories,existing); const category=learned??base
+    const candidate={id:uuid(),date,description,originalDescription:description,amount,type,categoryId:category.id,accountId,confidence:0.92,duplicate:false,selected:true,...(learned ? {learned:true} : {})} as ImportCandidate
     candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,out); if(candidate.duplicate)candidate.selected=false; out.push(candidate)
   }
   return out

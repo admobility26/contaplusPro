@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { parseBatch, receiptDraft, spendingOverview, simulatePurchase, applyHabitualAccount } from "../lib/assistant-practical";
+import { learnedCategory } from "../lib/classification";
+import { SpendingCard, PaymentCalendar, PurchaseSimulator, BatchEditor } from "./PracticalTools";
 import { applyAISuggestion, type AIProvider } from "../lib/local-ai";
 import type {
   Account,
@@ -14,6 +17,8 @@ import {
   applyReconciliation,
   saveSettings,
   saveTransactionEntry,
+  saveTransactionEntries,
+  setQuickAccountPreference,
   undoReconciliation,
 } from "../lib/db";
 import { euro } from "../lib/finance";
@@ -32,7 +37,7 @@ import {
   type DraftEntry,
 } from "../lib/household";
 import { extractPdfText, parseCsv, parseBankTextDetailed } from "../lib/parser";
-import { ocrPdf } from "../lib/ocr";
+import { ocrPdf, ocrImage } from "../lib/ocr";
 import {
   Bot,
   CalendarDays,
@@ -43,6 +48,7 @@ import {
   Mic,
   Upload,
   Undo2,
+  Camera,
 } from "lucide-react";
 
 type Props = {
@@ -131,11 +137,17 @@ type LocalSpeechConstructor = {
   available?: (o: { langs: string[]; processLocally: boolean }) => Promise<string>;
 };
 export function AssistantPage(
-  props: Props & { go: (page: "budget" | "reconcile" | "import" | "accounts") => void; editMovement: (id:string)=>void },
+  props: Props & { go: (page: "budget" | "reconcile" | "import" | "accounts") => void; editMovement: (id:string)=>void; openReview:()=>void },
 ) {
-  const { accounts, categories, transactions, settings, month, refresh, go, editMovement } = props;
+  const { accounts, categories, transactions, settings, month, refresh, go, editMovement,openReview } = props;
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState<DraftEntry | null>(null);
+  const [batch,setBatch]=useState<{raw:string;draft:DraftEntry}[]>([]);
+  const [receiptText,setReceiptText]=useState("");
+  const [receiptStatus,setReceiptStatus]=useState("");
+  const [receiptSource,setReceiptSource]=useState("");
+  const [quickAccount,setQuickAccount]=useState(settings.household?.quickAccountId&&accounts.some(a=>a.active&&a.id===settings.household?.quickAccountId)?settings.household.quickAccountId:"");
+  const [receiptBusy,setReceiptBusy]=useState(false);
   const [answer, setAnswer] = useState("");
   const [history, setHistory] = useState<{ input: string; reply: string; transactionId?:string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -148,9 +160,7 @@ export function AssistantPage(
   const [repeat, setRepeat] = useState("1");
   const [indefinite, setIndefinite] = useState(false);
   const report = projectBudget(transactions, categories, settings, month);
-  const total = accounts
-    .filter((a) => a.active && ["checking", "savings", "cash", "paypal"].includes(a.type))
-    .reduce((s, a) => s + balanceAt(a, transactions, localDate()), 0);
+  const currentOverview=spendingOverview(accounts,transactions,categories,settings);
   const set = (change: Partial<DraftEntry>) => setDraft((d) => (d ? { ...d, ...change } : d));
   function reply(input: string, text: string, transactionId?:string) {
     setHistory((h) => [...h, { input, reply: text, ...(transactionId ? {transactionId} : {}) }]);
@@ -171,13 +181,35 @@ export function AssistantPage(
     } finally { setLoadingModels(false); }
   }
   async function analyze(input = message) {
-    if (aiBusy || busy) return;
+    if (aiBusy || busy || receiptBusy) return;
     const text = input.trim();
     if (!text) return;
     const n = normalize(text);
-    setDraft(null);
+    setDraft(null);setBatch([]);setReceiptText("");setReceiptStatus("");setReceiptSource("");
     setAnswer("");
     setMessage(text);
+    const question=text.includes("?") || /^(?:puedo|cuanto|cuantos|como|que|cuando|por que|cual)\b/.test(n);
+    if(question && /(?:cuotas|plazos|fraccionad)/.test(n) && /\b(?:comprar|compra|permitirme|pagar|simular|puedo)\b/.test(n)) {
+      const proposed=parseEntry(text,accounts,categories,transactions);
+      const sim=proposed.amount&&proposed.plan ? simulatePurchase(currentOverview.report,proposed.amount,proposed.installmentCount,localDate().slice(0,7),settings.monthlySavingsTarget):null;
+      reply(text,sim? `Cuota estimada: ${euro.format(sim.quota)}${sim.last!==sim.quota?"; última "+euro.format(sim.last):""}. ${currentOverview.report.meaningful?sim.negative+" meses con margen negativo tras reservar ahorro dentro de los próximos 12 meses.":"Necesito un presupuesto revisado para estimar el impacto."} No he registrado ningún movimiento. Consulta Presupuesto y cuotas para ver el detalle.`:"Indica el coste total y el número de cuotas; por ejemplo: ¿Puedo comprar algo de 300 € en seis cuotas?");
+      setMessage("");return;
+    }
+    if(question && /\b(?:puedo gastar|disponible|cuanto puedo|cuanto dinero)\b/.test(n)) {
+      reply(text,currentOverview.available===null?"Todavía faltan datos del presupuesto. Completa los ingresos y gastos o importa extractos anteriores.":`Estimación de margen hasta fin de mes: ${euro.format(currentOverview.available)} (${euro.format(currentOverview.daily!)} al día). No contabilizo ingresos futuros y reservo ${euro.format(currentOverview.remaining)} para gastos, ${euro.format(currentOverview.reserve)} para ahorro y ${euro.format(currentOverview.cardReserve)} para tarjetas. Verifica los saldos reales.`);
+      setMessage("");return;
+    }
+    if(question && /\b(?:ahorrar|ahorro|reducir)\b/.test(n)) {
+      const optional=currentOverview.report.monthly.filter(c=>!c.essential&&c.actual>0).sort((a,b)=>b.actual-a.actual).slice(0,3);
+      reply(text,optional.length?`Revisa primero tus gastos no esenciales de este mes: ${optional.map(c=>c.name+" "+euro.format(c.actual)).join(" · ")}. ${currentOverview.report.recommendations.join(" ")} Comprueba qué compras puedes posponer antes de reducir obligaciones básicas.`:"Aún no hay gastos opcionales registrados para recomendar cambios concretos.");setMessage("");return;
+    }
+    if(question && /\b(?:cuadra|desfase|concili|diferencia)\w*/.test(n)) {
+      reply(text,"Introduce el saldo real y el extracto en Conciliar saldo: compararé fechas, conceptos e importes sin modificar nada hasta tu confirmación.");setMessage("");return;
+    }
+    if(question && /\b(?:cuando|proximos|pendientes|recibos|terminare)\b/.test(n)) {
+      const payments=currentOverview.report.forecast.flatMap(m=>m.payments).filter(p=>p.remaining>0);
+      reply(text,payments.length?"Próximos pagos identificados: "+payments.slice(0,6).map(p=>p.date+" · "+p.description+" "+euro.format(p.remaining)).join(" | ")+". Consulta el calendario para ver las demás cuotas. Fechas estimadas.":"No hay pagos pendientes identificados. Añade las previsiones conocidas.");setMessage("");return;
+    }
     if (
       /\b(?:cuanto|cuantos|cual|como|que)\b/.test(n) &&
       /\b(?:gastos|gastado|presupuesto|ahorro|cuotas|saldo|puedo|prevision|gastar|pagos)\b/.test(n)
@@ -212,7 +244,16 @@ export function AssistantPage(
       setMessage("");
       return;
     }
+    if(question) {reply(text,"Puedo ayudarte a registrar movimientos, consultar el margen, revisar gastos, pagos y simular cuotas. Reformula la pregunta o abre el presupuesto.");setMessage("");return;}
+    const multiple=parseBatch(text,accounts,categories,transactions);
+    if(multiple.length) {
+      setBatch(multiple.map(r=>({...r,draft:applyHabitualAccount(r.draft,r.raw,accounts,quickAccount)})));
+      if(engine!=="rules")setAIStatus("Lote interpretado con reglas y categorías aprendidas. Revisa cada fila.");
+      setAnswer("Revisa los importes, cuentas y categorías. Los pagos futuros se registran por separado.");
+      return;
+    }
     let next = parseEntry(text, accounts, categories, transactions);
+    next=applyHabitualAccount(next,text,accounts,quickAccount);
     if (engine !== "rules" && model && window.contaPlusLocalAI) {
       setAIBusy(true);
       setAIStatus("Interpretando con el modelo local…");
@@ -222,6 +263,8 @@ export function AssistantPage(
           categories:categories.map(({id,name,type})=>({id,name,type})),
         });
         next = applyAISuggestion(next, suggestion, categories);
+        const remembered=learnedCategory(next.description,next.type,categories,transactions);
+        if(remembered)next={...next,categoryId:remembered.id};
         setAIStatus("Propuesta revisada por IA local. Comprueba los datos antes de guardar.");
       } catch {
         setAIStatus("La IA no pudo interpretar la consulta. Se utiliza el asistente por reglas.");
@@ -272,6 +315,46 @@ export function AssistantPage(
     } catch {
       setAnswer("El dictado local no está disponible.");
     }
+  }
+  async function readReceipt(file:File) {
+    if(busy||aiBusy||receiptBusy)return;
+    setReceiptBusy(true);setReceiptText("");setDraft(null);setBatch([]);setAnswer("");setReceiptSource("");
+    try {
+      const text=await ocrImage(file,(p,m)=>setReceiptStatus(`Leyendo ticket localmente · ${m} ${Math.round(p*100)}%`));
+      setReceiptText(text);
+      let next=receiptDraft(text,accounts,categories,transactions);
+      if(quickAccount)next.accountId=quickAccount;
+      if(engine!=="rules"&&model&&window.contaPlusLocalAI&&next.description!=="Ticket") {
+        try {
+          const suggestion=await window.contaPlusLocalAI.interpret({provider:engine,model,message:"Gasto en "+next.description,categories:categories.map(({id,name,type})=>({id,name,type}))});
+          const remembered=learnedCategory(next.description,"expense",categories,transactions);
+          next=applyAISuggestion(next,suggestion,categories);
+          if(remembered)next.categoryId=remembered.id;
+        }catch{setAIStatus("Motor local no disponible; categoría propuesta por reglas.");}
+      }
+      setReceiptSource(file.name);setMessage("Ticket: "+file.name);setDraft(next);
+      setReceiptStatus("Lectura terminada. Verifica el ticket; no se ha guardado ningún movimiento.");
+    }catch(e){setReceiptStatus(errorText(e));}
+    finally{setReceiptBusy(false);}
+  }
+  async function saveBatch() {
+    if(busy||!batch.length)return;
+    setBusy(true);setAnswer("");
+    try{
+      const time=new Date().toISOString();
+      const rows:Transaction[]=batch.map(({draft:d},i)=>{
+        if(d.plan||!d.description.trim()||!validDate(d.date)||d.date>localDate()||d.amount===null||!Number.isFinite(d.amount)||d.amount<=0||!d.type||
+          !accounts.some(a=>a.active&&a.id===d.accountId)||!categories.some(c=>c.id===d.categoryId&&c.type===d.type)||
+          (d.type==="transfer"&&(!accounts.some(a=>a.active&&a.id===d.transferAccountId)||d.transferAccountId===d.accountId)))
+          throw new Error("Completa y revisa el movimiento "+(i+1)+".");
+        return {id:uid(),date:d.date,description:d.description.trim(),amount:d.type==="income"?money(d.amount):-money(d.amount),type:d.type,
+          categoryId:d.categoryId,accountId:d.accountId,source:"manual",reviewed:true,categoryConfirmed:true,excluded:false,createdAt:time,updatedAt:time,
+          ...(d.type==="transfer"?{transferAccountId:d.transferAccountId}:{})};
+      });
+      await saveTransactionEntries(rows);await refresh();
+      reply(message,`Guardados ${rows.length} movimientos: ${rows.map(t=>t.description+" "+euro.format(t.amount)).join(" · ")}. Puedes editarlos en Movimientos.`);
+      setBatch([]);setMessage("");
+    }catch(e){setAnswer(errorText(e));}finally{setBusy(false);}
   }
   async function save() {
     if (!draft || busy) return;
@@ -355,8 +438,10 @@ export function AssistantPage(
           type: d.type,
           categoryId: d.categoryId,
           accountId: d.accountId,
-          source: "manual",
+          source: receiptSource ? "receipt" : "manual",
+          ...(receiptSource ? {sourceFile:receiptSource}:{}),
           reviewed: true,
+          categoryConfirmed:true,
           excluded: false,
           createdAt: time,
           updatedAt: time,
@@ -369,7 +454,7 @@ export function AssistantPage(
           tx.id,
         );
       }
-      setDraft(null);
+      setDraft(null);setReceiptText("");setReceiptStatus("");setReceiptSource("");
       setMessage("");
       await refresh();
     } catch (e) {
@@ -392,18 +477,7 @@ export function AssistantPage(
           <Bot size={32} />
         </div>
       </section>
-      <div className="home-kpis">
-        <Mini label="Saldo contabilizado de efectivo" value={euro.format(total)} />
-        <Mini
-          label="Margen mensual previsto"
-          value={report.meaningful ? euro.format(report.forecastMargin) : "Sin datos"}
-          tone={report.meaningful ? reportTone(report.forecastMargin) : ""}
-        />
-        <Mini
-          label="Avisos de presupuesto"
-          value={String(report.alerts.length + report.recurringAlerts.length)}
-        />
-      </div>
+      <SpendingCard accounts={accounts} categories={categories} transactions={transactions} settings={settings} onBudget={()=>go("budget")} onReview={openReview}/>
       <section className="panel home-chat">
         {history.length > 0 && (
           <div className="conversation" aria-live="polite">
@@ -421,7 +495,7 @@ export function AssistantPage(
         {typeof window !== "undefined" && window.contaPlusLocalAI && (
           <section className="local-ai-controls">
             <label>Motor del asistente
-              <select value={engine} disabled={loadingModels || aiBusy || busy} onChange={(e) => {
+              <select value={engine} disabled={loadingModels || aiBusy || busy || receiptBusy} onChange={(e) => {
                 setEngine(e.target.value as "rules" | AIProvider);
                 setModels([]); setModel(""); setAIStatus("");
               }}>
@@ -432,7 +506,7 @@ export function AssistantPage(
             </label>
             {engine !== "rules" && <>
               <div className="local-ai-models">
-                <button type="button" className="secondary-action" disabled={loadingModels || aiBusy || busy} onClick={detectModels}>
+                <button type="button" className="secondary-action" disabled={loadingModels || aiBusy || busy || receiptBusy} onClick={detectModels}>
                   {loadingModels ? "Buscando…" : "Detectar modelos"}
                 </button>
                 <label>Modelo
@@ -458,29 +532,36 @@ export function AssistantPage(
           <textarea
             id="entry-message"
             rows={3}
-            disabled={aiBusy || busy}
+            disabled={aiBusy || busy || receiptBusy}
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder="He gastado 85,40 € en Mercadona con la Cuenta principal"
+            onChange={(e) => {setMessage(e.target.value);setDraft(null);setBatch([]);setReceiptText("");setReceiptSource("");setReceiptStatus("");}}
+            placeholder="85 € en Eroski y 40 € en gasolina, los dos con la VISA"
           />
+          <label className="quick-account">Cuenta habitual (opcional)
+            <select value={quickAccount} disabled={busy||aiBusy||receiptBusy} onChange={async e=>{const id=e.target.value;const old=quickAccount;setQuickAccount(id);try{await setQuickAccountPreference(id);await refresh();}catch(err){setQuickAccount(old);setAnswer(errorText(err));}}}><option value="">Preguntar en cada registro</option>{accounts.filter(a=>a.active).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
+          </label>
           <div className="home-actions">
-            <button type="button" className="secondary-action" disabled={aiBusy || busy} onClick={dictate}>
+            <label className="secondary-action receipt-upload"><Camera size={18}/>{receiptBusy?"Leyendo ticket…":"Foto de ticket"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy||aiBusy||receiptBusy} onChange={e=>{const f=e.target.files?.[0];if(f)void readReceipt(f);e.target.value="";}}/></label>
+            <button type="button" className="secondary-action" disabled={aiBusy || busy || receiptBusy} onClick={dictate}>
               <Mic size={18} /> Dictado local
             </button>
-            <button type="submit" className="primary" disabled={!message.trim() || busy || aiBusy}>
+            <button type="submit" className="primary" disabled={!message.trim() || busy || aiBusy || receiptBusy}>
               <Send size={17} /> {aiBusy ? "Interpretando…" : "Interpretar"}
             </button>
           </div>
         </form>
-        {!draft && history.length === 0 && (
+        {receiptStatus&&<p role="status" className="notice">{receiptStatus}</p>}
+        {receiptText&&<details className="receipt-details"><summary>Ver texto reconocido (OCR)</summary><pre>{receiptText}</pre></details>}
+        {batch.length>0&&<BatchEditor entries={batch} accounts={accounts} categories={categories} busy={busy} onChange={setBatch} onSave={()=>void saveBatch()} onCancel={()=>{setBatch([]);setAnswer("");}}/>}
+        {!draft && !batch.length && history.length === 0 && (
           <div className="example-chips">
             {[
-              "He gastado 85,40 € en Mercadona",
+              "He gastado 85 € en Eroski y 40 € en gasolina",
               "He cobrado 1.500 € de nómina",
               "He comprado una lavadora de 600 € en 6 cuotas",
               "¿Cuánto puedo gastar este mes?",
             ].map((m) => (
-              <button key={m} disabled={aiBusy || busy} onClick={() => analyze(m)}>
+              <button key={m} disabled={aiBusy || busy || receiptBusy} onClick={() => analyze(m)}>
                 {m}
               </button>
             ))}
@@ -493,7 +574,7 @@ export function AssistantPage(
               <button
                 className="secondary-action"
                 onClick={() => {
-                  setDraft(null);
+                  setDraft(null);setReceiptSource("");setReceiptText("");setReceiptStatus("");
                   setAnswer("");
                 }}
               >
@@ -632,6 +713,7 @@ export function AssistantPage(
           </p>
         )}
       </section>
+      <PaymentCalendar report={currentOverview.report} accounts={accounts} compact onBudget={()=>go("budget")}/>
       <div className="home-shortcuts">
         {(
           [
@@ -687,8 +769,7 @@ export function AssistantPage(
         </section>
       )}
       <p className="home-note">
-        Interpretación por reglas locales. Ningún texto ni movimiento se envía a un servicio de IA.
-        La información es orientativa; verifica los importes y saldos.
+        El asistente funciona por reglas o IA local opcional. Los archivos se leen en tu dispositivo; el motor de IA local recibe solo el texto de clasificación. Verifica los importes y saldos.
       </p>
     </div>
   );
@@ -712,17 +793,17 @@ export function BudgetPage({
   );
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const [newPlan, setNewPlan] = useState({
+  const [editingPlan,setEditingPlan]=useState<string|null>(null);
+  const blankPlan=()=>({
     description: "",
     amount: "",
     accountId: "",
     categoryId: "",
     firstDate: localDate(),
     intervalMonths: "1",
-    count: "1",
+    count: "1",finalAmount:"",
   });
-  const [newDebt, setNewDebt] = useState("0");
-  const [newDebtMonths, setNewDebtMonths] = useState("6");
+  const [newPlan,setNewPlan]=useState(blankPlan);
   async function update(plans?: PlannedPayment[]) {
     if (busy) return;
     setBusy(true);
@@ -747,18 +828,19 @@ export function BudgetPage({
       else household.income = money(Number(income));
       await saveSettings({ ...settings, household });
       await refresh();
-      setMsg("Presupuesto guardado.");
+      setMsg("Presupuesto guardado.");return true;
     } catch (e) {
-      setMsg(errorText(e));
+      setMsg(errorText(e));return false;
     } finally {
       setBusy(false);
     }
   }
-  const add = () => {
+  const add = async () => {
     const p = newPlan;
     const amount = moneyInput(p.amount),
       interval = Number(p.intervalMonths),
       count = p.count === "" ? null : Number(p.count);
+    const finalAmount=p.finalAmount.trim()===""?null:moneyInput(p.finalAmount);
     if (
       !p.description.trim() ||
       !accounts.some((a) => a.id === p.accountId && a.active) ||
@@ -769,30 +851,20 @@ export function BudgetPage({
       !Number.isInteger(interval) ||
       interval < 1 ||
       interval > 12 ||
-      (count !== null && (!Number.isInteger(count) || count < 1 || count > 120))
+      (count !== null && (!Number.isInteger(count) || count < 1 || count > 120)) ||
+      (finalAmount!==null && (count===null || !Number.isFinite(finalAmount) || finalAmount<=0))
     ) {
       setMsg("Completa los datos del pago previsto.");
       return;
     }
-    void update([
-      ...(settings.household?.planned || []),
-      {
-        id: uid(),
-        description: p.description.trim(),
-        amount: money(amount),
-        accountId: p.accountId,
-        categoryId: p.categoryId,
-        firstDate: p.firstDate,
-        intervalMonths: interval,
-        count,
-      },
-    ]);
+    const next:PlannedPayment={id:editingPlan||uid(),description:p.description.trim(),amount:money(amount),accountId:p.accountId,
+      categoryId:p.categoryId,firstDate:p.firstDate,intervalMonths:interval,count,...(finalAmount!==null?{finalAmount:money(finalAmount)}:{})};
+    const plans=(settings.household?.planned||[]).filter(x=>x.id!==editingPlan);
+    if(await update([...plans,next])) {setEditingPlan(null);setNewPlan(blankPlan());}
   };
   const projection = report.forecast;
   const annual = projection.reduce((s, p) => s + p.margin, 0);
-  const simulationAmount = Math.max(0, Number(newDebt) || 0),
-    simulationMonths = Math.max(1, Number(newDebtMonths) || 1),
-    simQuota = simulationAmount / simulationMonths;
+
   return (
     <div className="household">
       <section className="home-intro">
@@ -821,6 +893,8 @@ export function BudgetPage({
           value={euro.format(projection.reduce((s, p) => s + p.planned, 0))}
         />
       </div>
+      <PaymentCalendar report={report} accounts={accounts}/>
+      <PurchaseSimulator key={month} report={report} settings={settings}/>
       <section className="panel">
         <h2>Previsión de los próximos 12 meses</h2>
         <p>
@@ -959,7 +1033,14 @@ export function BudgetPage({
             ))}
           </>
         )}
-        <h3>Recomendaciones del mes</h3>
+        <h3>Balance y recomendaciones de {fmtMonth(month)}</h3>
+        <div className="spending-grid">
+          <div><small>Ingresos registrados</small><b>{euro.format(report.actualIncome)}</b></div>
+          <div><small>Gastos registrados</small><b>{euro.format(report.actualExpense)}</b></div>
+          <div><small>Resultado registrado</small><b className={reportTone(report.actualIncome-report.actualExpense)}>{euro.format(report.actualIncome-report.actualExpense)}</b></div>
+          <div><small>Objetivo de ahorro</small><b>{euro.format(settings.monthlySavingsTarget)}</b></div>
+        </div>
+        {report.monthly.filter(c=>!c.essential&&c.actual>0).sort((a,b)=>b.actual-a.actual).slice(0,3).map(c=><p key={c.id} className="home-note">Revisa {c.name}: {euro.format(c.actual)} registrado en gastos no esenciales. Decide qué puedes posponer.</p>)}
         {report.recommendations.length ? (
           report.recommendations.map((r) => (
             <p key={r} className="notice">
@@ -992,6 +1073,7 @@ export function BudgetPage({
               </small>
             </div>
             <strong>{euro.format(p.amount)}</strong>
+            <button className="secondary-action" disabled={busy} onClick={()=>{setEditingPlan(p.id);setNewPlan({description:p.description,amount:String(p.amount),accountId:p.accountId,categoryId:p.categoryId,firstDate:p.firstDate,intervalMonths:String(p.intervalMonths),count:p.count===null?"":String(p.count),finalAmount:p.finalAmount===undefined?"":String(p.finalAmount)});document.getElementById("plan-editor")?.scrollIntoView({block:"start"});}}>Editar</button>
             <button
               className="secondary-action"
               disabled={busy}
@@ -1004,7 +1086,7 @@ export function BudgetPage({
             </button>
           </div>
         ))}
-        <h3>Añadir pago previsto</h3>
+        <h3 id="plan-editor">{editingPlan?"Editar pago previsto":"Añadir pago previsto"}</h3>
         <div className="form-grid modern-fields">
           <label>
             Concepto
@@ -1072,39 +1154,9 @@ export function BudgetPage({
             />
           </label>
         </div>
-        <button className="primary save-draft" onClick={add} disabled={busy}>
-          Añadir previsión
-        </button>
-      </section>
-      <section className="panel">
-        <h2>Simular una nueva compra fraccionada</h2>
-        <div className="form-grid modern-fields">
-          <label>
-            Total a pagar, incluidos costes (€)
-            <input
-              type="number"
-              min="0"
-              value={newDebt}
-              onChange={(e) => setNewDebt(e.target.value)}
-            />
-          </label>
-          <label>
-            Cuotas mensuales
-            <input
-              type="number"
-              min="1"
-              max="120"
-              value={newDebtMonths}
-              onChange={(e) => setNewDebtMonths(e.target.value)}
-            />
-          </label>
-        </div>
-        <p className="notice">
-          Cuota aproximada: <b>{euro.format(simQuota)}</b>.{" "}
-          {report.meaningful
-            ? `${projection.filter((p, i) => i < simulationMonths && p.margin - simQuota < 0).length} meses con margen negativo dentro de los próximos 12 meses en este escenario.`
-            : "Sin datos suficientes para valorar su impacto."}
-        </p>
+        {newPlan.count!==""&&<label className="modern-label">Último pago distinto (opcional, €)<input type="number" min=".01" step=".01" value={newPlan.finalAmount} onChange={e=>setNewPlan(p=>({...p,finalAmount:e.target.value}))}/></label>}
+        <button className="primary save-draft" onClick={()=>void add()} disabled={busy}>{editingPlan?"Guardar cambios de previsión":"Añadir previsión"}</button>
+        {editingPlan&&<button className="secondary-action" onClick={()=>{setEditingPlan(null);setNewPlan(blankPlan());}}>Cancelar edición</button>}
       </section>
       {msg && (
         <p className="notice" role="status">

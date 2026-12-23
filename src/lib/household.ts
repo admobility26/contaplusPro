@@ -9,6 +9,8 @@ import type {
   TxType,
 } from "../types";
 import { classify } from "./finance";
+import { merchantKey, learnedCategory } from "./classification";
+export { merchantKey } from "./classification";
 import { parseBankAmount, parseBankDate } from "./bank-parser";
 
 export const cents = (n: number) => Math.round(n * 100);
@@ -19,12 +21,6 @@ export const normalize = (s: string) =>
     .replace(/\p{Diacritic}/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-export const merchantKey = (s: string) =>
-  normalize(s)
-    .replace(/\b(?:compra|pago|cargo|recibo|tarjeta|visa|tpv|adeudo)\b/g, "")
-    .replace(/\b\d+\b/g, "")
-    .replace(/\s+/g, " ")
     .trim();
 export function localDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -92,6 +88,8 @@ export function parseEntry(
   history: Transaction[],
   date = localDate(),
 ): DraftEntry {
+  const countWords:Record<string,string>={una:"1",un:"1",dos:"2",tres:"3",cuatro:"4",cinco:"5",seis:"6",siete:"7",ocho:"8",nueve:"9",diez:"10",once:"11",doce:"12"};
+  input=input.replace(/\b(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\s+(cuotas?|plazos?|meses)\b/gi,(_,word:string,unit:string)=>countWords[word.toLowerCase()]+" "+unit);
   const norm = normalize(input);
   const dateMatch = input.match(/\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/);
   const givenDate = dateMatch
@@ -126,7 +124,7 @@ export function parseEntry(
         /^[-+]?\s*\d{1,3}(?:\.\d{3})+$/.test(raw.trim()) ? raw.replace(/\./g, "") : raw,
       )
     : NaN;
-  const type: DraftEntry["type"] =
+  let type: DraftEntry["type"] =
     /\b(?:traspaso|traspasado|transferido|transferencia interna|transferencia entre)\b/.test(norm)
       ? "transfer"
       : /\b(?:cobrado|cobro|nomina|ingreso|ingresado|recibido|reembolso|devolucion|abono)\b/.test(
@@ -182,21 +180,19 @@ export function parseEntry(
     .replace(/^[\s.,;:-]+|[\s.,;:-]+$/g, "")
     .trim();
   if (type === "transfer") description = "Transferencia interna";
+  if(!type && Number.isFinite(value) && value!==0 && description) {
+    const historicalExpense=learnedCategory(description,"expense",categories,history);
+    const historicalIncome=learnedCategory(description,"income",categories,history);
+    const defaultExpense=classify(description,-Math.abs(value),categories);
+    if(historicalExpense&&!historicalIncome || !historicalIncome&&defaultExpense?.type==="expense"&&defaultExpense.id!=="exp-other")type="expense";
+    else if(historicalIncome&&!historicalExpense)type="income";
+  }
   const signed = type === "income" ? Math.abs(value) : -Math.abs(value);
   let category = type
     ? classify(description + " " + (type === "income" ? norm : ""), signed, categories)
     : undefined;
-  const key = merchantKey(description);
-  const learned =
-    key &&
-    history.find(
-      (t) =>
-        t.reviewed &&
-        t.type === type &&
-        merchantKey(t.merchant || t.description) === key &&
-        categories.some((c) => c.id === t.categoryId && c.type === type),
-    );
-  if (learned) category = categories.find((c) => c.id === learned.categoryId);
+  const learned = learnedCategory(description, type, categories, history);
+  if (learned) category = learned;
   if (type === "transfer")
     category =
       categories.find((c) => c.id === "transfer") || categories.find((c) => c.type === "transfer");
@@ -358,21 +354,6 @@ export function projectBudget(
         ),
     );
   const expenses = categories.filter((c) => c.type === "expense");
-  const planFor = (m: string, categoryId: string) =>
-    plans
-      .filter((p) => p.categoryId === categoryId && paymentOccurs(p, m))
-      .reduce(
-        (s, p) =>
-          s +
-          (p.count !== null && monthDiff(m, p.firstDate) / p.intervalMonths === p.count - 1
-            ? (p.finalAmount ?? p.amount)
-            : p.amount),
-        0,
-      );
-  const recurringFor = (m: string, categoryId: string) =>
-    automatic
-      .filter((r) => r.categoryId === categoryId && monthDiff(m, r.lastDate) % r.cadence === 0)
-      .reduce((s, r) => s + r.amount, 0);
   // Existing installment rows: infer future quota only from latest explicit ordinal per exact merchant/account/count.
   const installmentGroups = new Map<string, Transaction>();
   for (const t of expenseRows.filter(
@@ -393,80 +374,63 @@ export function projectBudget(
     )
       installmentGroups.set(key, t);
   }
-  const installmentsFor = (m: string, cat: string) =>
-    [...installmentGroups.values()]
-      .filter((t) => {
-        if (t.categoryId !== cat) return false;
-        const delta = monthDiff(m, t.statementMonth || t.date);
-        return delta > 0 && delta <= t.installmentCount! - t.installmentNumber!;
-      })
-      .reduce((s, t) => s + Math.abs(t.amount), 0);
-  const compute = (m: string) =>
-    expenses.map((c) => {
-      const actual = money(
-        expenseRows
-          .filter((t) => t.categoryId === c.id && t.date.startsWith(m))
-          .reduce((s, t) => s - t.amount, 0),
-      );
-      const plan = money(planFor(m, c.id) + installmentsFor(m, c.id) + recurringFor(m, c.id));
-      const base = estimate(c.id);
-      // Keep spending already made and future obligations distinct. Match actual charges by
-      // account/category/merchant rather than letting an unrelated purchase absorb a planned bill.
+  const dayInMonth = (m:string, date:string) => {
+    const limit=new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate();
+    return m+"-"+String(Math.min(limit,Math.max(1,Number(date.slice(8,10))||1))).padStart(2,"0");
+  };
+  const schedules = (m:string) => {
+    const entries:ScheduledObligation[]=[];
+    for (const p of plans.filter(p=>paymentOccurs(p,m))) {
+      const index=monthDiff(m,p.firstDate)/p.intervalMonths;
+      entries.push({id:p.id+"-"+m,description:p.description,date:dayInMonth(m,p.firstDate),
+        accountId:p.accountId,categoryId:p.categoryId,amount:money(p.count!==null && index===p.count-1 ? p.finalAmount??p.amount : p.amount),
+        remaining:0,kind:"plan",...(p.count!==null ? {ordinal:index+1,count:p.count}: {})});
+    }
+    for (const r of automatic.filter(r=>monthDiff(m,r.lastDate)%r.cadence===0)) {
+      entries.push({id:"rec-"+r.key+"-"+m,description:r.description,date:dayInMonth(m,r.lastDate),
+        accountId:r.accountId,categoryId:r.categoryId,amount:r.amount,remaining:0,kind:"recurring"});
+    }
+    for (const t of installmentGroups.values()) {
+      const delta=monthDiff(m,t.statementMonth||t.date);
+      if(delta>0 && delta<=t.installmentCount!-t.installmentNumber!)
+        entries.push({id:"cuota-"+t.id+"-"+m,description:t.merchant||t.description,date:dayInMonth(m,t.date),
+          accountId:t.accountId,categoryId:t.categoryId,amount:Math.abs(t.amount),remaining:0,kind:"installment",
+          ordinal:t.installmentNumber!+delta,count:t.installmentCount!});
+    }
+    return entries.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+  };
+  const compute = (m: string) => {
+    const payments=schedules(m);
+    const items=expenses.map((c) => {
       const currentRows = expenseRows.filter((t) => t.categoryId === c.id && t.date.startsWith(m));
+      const actual=money(currentRows.reduce((s,t)=>s-t.amount,0));
+      const categoryPayments=payments.filter(p=>p.categoryId===c.id);
+      const plan=money(categoryPayments.reduce((s,p)=>s+p.amount,0));
+      const base=estimate(c.id);
       const matchedIds = new Set<string>();
-      const scheduled = new Map<string, number>();
-      const expect = (accountId: string, desc: string, amount: number) => {
-        const key = accountId + "|" + merchantKey(desc);
-        scheduled.set(key, (scheduled.get(key) || 0) + amount);
-      };
-      for (const p of plans.filter((p) => p.categoryId === c.id && paymentOccurs(p, m)))
-        expect(
-          p.accountId,
-          p.description,
-          p.count !== null && monthDiff(m, p.firstDate) / p.intervalMonths === p.count - 1
-            ? (p.finalAmount ?? p.amount)
-            : p.amount,
-        );
-      for (const r of automatic.filter(
-        (r) => r.categoryId === c.id && monthDiff(m, r.lastDate) % r.cadence === 0,
-      ))
-        expect(r.accountId, r.description, r.amount);
-      for (const t of installmentGroups.values()) {
-        const delta = monthDiff(m, t.statementMonth || t.date);
-        if (
-          t.categoryId === c.id &&
-          delta > 0 &&
-          delta <= t.installmentCount! - t.installmentNumber!
-        )
-          expect(t.accountId, t.merchant || t.description, Math.abs(t.amount));
+      const credits=new Map<string,number>();
+      for(const p of categoryPayments) {
+        const key=p.accountId+"|"+merchantKey(p.description);
+        if(!credits.has(key)) {
+          const covered=currentRows.filter(t=>t.accountId+"|"+merchantKey(t.merchant||t.description)===key);
+          for(const row of covered) matchedIds.add(row.id);
+          credits.set(key,covered.reduce((s,t)=>s-t.amount,0));
+        }
+        const available=credits.get(key)||0;
+        const covered=Math.min(p.amount,available);
+        p.remaining=money(Math.max(0,p.amount-covered));
+        credits.set(key,money(available-covered));
       }
-      let outstanding = 0;
-      for (const [key, expected] of scheduled) {
-        const actualMatched = currentRows.filter(
-          (t) =>
-            !matchedIds.has(t.id) &&
-            t.accountId + "|" + merchantKey(t.merchant || t.description) === key,
-        );
-        for (const row of actualMatched) matchedIds.add(row.id);
-        outstanding += Math.max(0, expected - actualMatched.reduce((s, t) => s - t.amount, 0));
-      }
-      const baseSpent = currentRows
-        .filter((t) => !matched(t) && !matchedIds.has(t.id))
-        .reduce((s, t) => s - t.amount, 0);
-      const totalForecast = money(actual + outstanding + Math.max(0, base - baseSpent));
-      return {
-        id: c.id,
-        name: c.name,
-        essential: c.essential,
-        budget: money(base + plan),
-        base,
-        plan,
-        actual,
-        delta: money(actual - base - plan),
-        forecast: totalForecast,
-      };
+      const outstanding=money(categoryPayments.reduce((s,p)=>s+p.remaining,0));
+      const baseSpent=currentRows.filter(t=>!matched(t)&&!matchedIds.has(t.id)).reduce((s,t)=>s-t.amount,0);
+      const pendingBase=money(Math.max(0,base-baseSpent));
+      const totalForecast=money(actual+outstanding+pendingBase);
+      return {id:c.id,name:c.name,essential:c.essential,budget:money(base+plan),base,plan,actual,
+        delta:money(actual-base-plan),forecast:totalForecast,pendingScheduled:outstanding,pendingBase};
     });
-  const monthly = compute(month);
+    return {items,payments:payments.filter(p=>expenses.some(c=>c.id===p.categoryId))};
+  };
+  const monthly = compute(month).items;
   const actualIncome = money(
     rows
       .filter((t) => t.type === "income" && !t.excluded && t.date.startsWith(month))
@@ -474,11 +438,13 @@ export function projectBudget(
   );
   const forecast = Array.from({ length: 12 }, (_, i) => {
     const m = shiftMonth(month, i);
-    const items = compute(m);
+    const {items,payments} = compute(m);
     // Actual spending already made never disappears; use at least actual per category.
     const expense = money(items.reduce((s, c) => s + c.forecast, 0));
     const planned = money(items.reduce((s, c) => s + c.plan, 0));
-    return { month: m, income, expense, planned, margin: money(income - expense) };
+    return {month:m,income,expense,planned,margin:money(income-expense),payments,
+      pendingScheduled:money(items.reduce((s,c)=>s+c.pendingScheduled,0)),
+      pendingBase:money(items.reduce((s,c)=>s+c.pendingBase,0))};
   });
   const meaningful =
     (historical.length >= 2 && incomeHistory.some((v) => v > 0)) ||
@@ -520,6 +486,11 @@ export function projectBudget(
     recurringAlerts,
     recommendations,
   };
+}
+
+export interface ScheduledObligation {
+  id:string; description:string; date:string; accountId:string; categoryId:string; amount:number;
+  remaining:number; kind:"plan"|"recurring"|"installment"; ordinal?:number; count?:number;
 }
 
 export type MatchKind = "exact" | "possible" | "missing" | "ambiguous";

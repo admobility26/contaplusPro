@@ -43,8 +43,9 @@ export interface Transaction {
   categoryId: string;
   accountId: string;
   notes?: string;
-  source: "manual" | "pdf" | "csv" | "backup";
+  source: "manual" | "pdf" | "csv" | "backup" | "receipt";
   sourceFile?: string;
+  importedDescription?: string;
   merchant?: string;
   cardAccountId?: string;
   statementMonth?: string;
@@ -57,6 +58,8 @@ export interface Transaction {
   transferAccountId?: string;
   transferPairId?: string;
   reviewed: boolean;
+  /** Category explicitly confirmed or corrected by the user. */
+  categoryConfirmed?: boolean;
   excluded: boolean;
   createdAt: string;
   updatedAt: string;
@@ -73,6 +76,9 @@ export interface ImportCandidate {
   confidence: number;
   duplicate: boolean;
   selected: boolean;
+  categoryConfirmed?: boolean;
+  learned?: boolean;
+  originalDescription?: string;
 }
 
 export interface AppSettings {
@@ -81,6 +87,7 @@ export interface AppSettings {
   warningDebtRatio: number;
   household?: HouseholdBudget;
   reconciliationHistory?: ReconciliationRecord[];
+  transactionHistory?: TransactionEditRecord[];
 }
 
 export interface BackupData {
@@ -107,6 +114,7 @@ export interface PlannedPayment {
 
 export interface HouseholdBudget {
   income?: number;
+  quickAccountId?:string;
   confirmedComplete?: boolean;
   /** Editable base budget, excluding separately planned payments. */
   categories?: Record<string, number>;
@@ -127,4 +135,12 @@ export interface ReconciliationRecord {
   changes: ReconciliationChange[];
   checkpointBefore?: { balance?: number; date?: string };
   checkpointAfter?: { balance: number; date: string };
+}
+
+/** Encrypted undo journal. Only records actually changed are retained. */
+export interface TransactionEditRecord {
+  id: string;
+  time: string;
+  label: string;
+  changes: ReconciliationChange[];
 }

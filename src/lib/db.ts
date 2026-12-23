@@ -3,6 +3,8 @@ import { defaultAccounts, defaultCategories, defaultSettings } from "./defaults"
 import { readVaultData, updateVaultData } from "./secure-vault";
 import { balanceAt, dayBefore, cents } from "./household";
 import { applyTransactionEntry } from "./transaction-entry";
+import { isLikelyDuplicate } from "./finance";
+import { createTransactionRecord, reverseTransactionRecord, bulkCategoryChange } from "./transaction-history";
 
 /** This application never opens, modifies or deletes the old app's IndexedDB. */
 export function getInitialData(): BackupData {
@@ -70,53 +72,91 @@ export async function saveTransaction(txn: Transaction) {
   });
 }
 
+function writeJournal(data:BackupData, next:Transaction[], label:string) {
+  const record=createTransactionRecord(data.transactions,next,label);
+  if(record)data.settings.transactionHistory=[record,...(data.settings.transactionHistory||[])].slice(0,20);
+  data.transactions=next;
+}
 export async function saveTransactionEntry(txn: Transaction) {
-  await updateVaultData(data => {
-    data.transactions = applyTransactionEntry(data.transactions, txn, data.accounts, data.categories);
+  await updateVaultData(data=> {
+    const existing=data.transactions.some(t=>t.id===txn.id);
+    const next=applyTransactionEntry(data.transactions,{...txn,categoryConfirmed:txn.reviewed},data.accounts,data.categories);
+    writeJournal(data,next,existing?"Editar movimiento":"Registrar movimiento");
   });
 }
-
+export async function saveTransactionEntries(txns:Transaction[]) {
+  await updateVaultData(data=>{
+    if(!txns.length||txns.length>20)throw new Error("Introduce entre 1 y 20 movimientos.");
+    let next=data.transactions;
+    for(const t of txns) {
+      if(next.some(r=>r.id===t.id))throw new Error("Movimiento ya existente.");
+      next=applyTransactionEntry(next,{...t,categoryConfirmed:true},data.accounts,data.categories);
+    }
+    writeJournal(data,next,"Registrar "+txns.length+" movimientos");
+  });
+}
 export async function saveTransactions(txns: Transaction[]) {
   await updateVaultData((data) => {
     const ids = new Set(data.transactions.map((row) => row.id));
+    const next=data.transactions.slice();
     for (const transaction of txns) {
       if (ids.has(transaction.id)) throw new Error("Identificador de movimiento duplicado.");
+      if (isLikelyDuplicate(transaction,next)) throw new Error("Posible duplicado al guardar: "+transaction.description+". Revisa la selección.");
       ids.add(transaction.id);
-      data.transactions.push(transaction);
+      next.push(transaction);
     }
+    writeJournal(data,next,"Importar "+txns.length+" movimientos");
   });
 }
-
-export async function deleteTransaction(id: string) {
-  await updateVaultData((data) => {
-    const row = data.transactions.find((t) => t.id === id);
-    const ids = new Set([id, ...(row?.transferPairId ? [row.transferPairId] : [])]);
-    data.transactions = data.transactions.filter((t) => !ids.has(t.id));
+export async function changeTransactionCategories(ids:string[],categoryId:string) {
+  await updateVaultData(data=>{
+    const category=data.categories.find(c=>c.id===categoryId);
+    if(!category)throw new Error("Categoría no encontrada.");
+    writeJournal(data,bulkCategoryChange(data.transactions,ids,category),"Cambiar categoría de "+ids.length+" movimientos");
   });
 }
-
-export async function deleteTransactions(ids: string[]) {
-  await updateVaultData((data) => {
-    const expanded = new Set(ids);
-    for (const row of data.transactions) {
-      if (expanded.has(row.id) && row.transferPairId) expanded.add(row.transferPairId);
-    }
-    data.transactions = data.transactions.filter((row) => !expanded.has(row.id));
+export async function markTransactionsReviewed(ids:string[]) {
+  await updateVaultData(data=>{
+    const selected=new Set(ids);
+    if (!selected.size||[...selected].some(id=>!data.transactions.some(t=>t.id===id))) throw new Error("Selección no válida.");
+    const now=new Date().toISOString();
+    writeJournal(data,data.transactions.map(t=>selected.has(t.id)?{...t,reviewed:true,categoryConfirmed:true,updatedAt:now}:t),"Confirmar "+ids.length+" movimientos");
   });
 }
-
-export async function deleteAccountTransactions(accountId: string) {
-  await updateVaultData((data) => {
-    const expanded = new Set(data.transactions.filter((t) => t.accountId === accountId).map((t) => t.id));
-    for (const row of data.transactions) {
-      if (expanded.has(row.id) && row.transferPairId) expanded.add(row.transferPairId);
-    }
-    data.transactions = data.transactions.filter((row) => !expanded.has(row.id));
+export async function undoLastTransactionChange() {
+  await updateVaultData(data=>{
+    const history=data.settings.transactionHistory||[];
+    const record=history[0];
+    if(!record)throw new Error("No hay modificaciones recientes que deshacer.");
+    data.transactions=reverseTransactionRecord(data.transactions,record,data.accounts,data.categories);
+    data.settings.transactionHistory=history.slice(1);
   });
 }
-
+export async function deleteTransaction(id:string) { await deleteTransactions([id]); }
+export async function deleteTransactions(ids:string[]) {
+  await updateVaultData(data=>{
+    const expanded=new Set(ids);
+    for(const row of data.transactions)if(expanded.has(row.id)&&row.transferPairId)expanded.add(row.transferPairId);
+    writeJournal(data,data.transactions.filter(row=>!expanded.has(row.id)), "Eliminar "+expanded.size+" movimientos");
+  });
+}
+export async function deleteAccountTransactions(accountId:string) {
+  await updateVaultData(data=>{
+    const expanded=new Set(data.transactions.filter(t=>t.accountId===accountId).map(t=>t.id));
+    for(const row of data.transactions)if(expanded.has(row.id)&&row.transferPairId)expanded.add(row.transferPairId);
+    writeJournal(data,data.transactions.filter(row=>!expanded.has(row.id)), "Borrar movimientos de una cuenta");
+  });
+}
+export async function setQuickAccountPreference(id:string) {
+  await updateVaultData(data=>{
+    if(id&&!data.accounts.some(a=>a.active&&a.id===id))throw new Error("Cuenta habitual no válida.");
+    const household={...data.settings.household};
+    if(id)household.quickAccountId=id;else delete household.quickAccountId;
+    data.settings.household=household;
+  });
+}
 export async function saveSettings(settings: AppSettings) {
-  await updateVaultData((data) => { data.settings = settings; });
+  await updateVaultData((data) => { data.settings = {...settings,...(data.settings.transactionHistory ? {transactionHistory:data.settings.transactionHistory}: {})}; });
 }
 
 

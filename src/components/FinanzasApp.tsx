@@ -55,6 +55,7 @@ import {
   saveSettings,
   saveTransactionEntry,
   saveTransactions,
+  changeTransactionCategories, markTransactionsReviewed, undoLastTransactionChange,
   seedIfNeeded,
 } from "../lib/db";
 import {
@@ -144,6 +145,7 @@ function runningAccountBalances(account: Account | undefined, transactions: Tran
 function App({ onLock }: { onLock: () => void }) {
   const [view, setView] = useState<View>("assistant");
   const [editRequest, setEditRequest] = useState<string | null>(null);
+  const [reviewRequest,setReviewRequest]=useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -195,7 +197,7 @@ function App({ onLock }: { onLock: () => void }) {
               key={id}
               className={view === id ? "active" : ""}
               onClick={() => {
-                setEditRequest(null);
+                setEditRequest(null);setReviewRequest(false);
                 setView(id);
                 setSidebar(false);
               }}
@@ -230,7 +232,7 @@ function App({ onLock }: { onLock: () => void }) {
           <button type="button" className="icon-btn" title="Bloquear caja cifrada" aria-label="Bloquear caja cifrada" onClick={() => { lockVault(); onLock(); }}><LockKeyhole size={20} /></button>
         </header>
         <div className="content">
-          {view === "assistant" && <AssistantPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} go={setView} editMovement={(id) => { setEditRequest(id); setView("transactions"); }} />}
+          {view === "assistant" && <AssistantPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} go={setView} editMovement={(id) => { setEditRequest(id); setView("transactions"); }} openReview={()=>{setReviewRequest(true);setView("transactions");}} />}
           {view === "budget" && <BudgetPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} />}
           {view === "reconcile" && <ReconcilePage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} />}
 
@@ -251,6 +253,7 @@ function App({ onLock }: { onLock: () => void }) {
               refresh={refresh}
               editRequest={editRequest}
               acknowledgeEdit={() => setEditRequest(null)}
+              settings={settings} reviewRequest={reviewRequest} acknowledgeReview={()=>setReviewRequest(false)}
             />
           )}
           {view === "import" && (
@@ -566,6 +569,7 @@ function TransactionsPage({
   refresh,
   editRequest,
   acknowledgeEdit,
+  settings,reviewRequest,acknowledgeReview,
 }: {
   transactions: Transaction[];
   categories: Category[];
@@ -573,6 +577,7 @@ function TransactionsPage({
   refresh: () => Promise<void>;
   editRequest: string | null;
   acknowledgeEdit: () => void;
+  settings:AppSettings; reviewRequest:boolean; acknowledgeReview:()=>void;
 }) {
   const [search, setSearch] = useState("");
   const [type, setType] = useState<"all" | TxType>("all");
@@ -581,6 +586,10 @@ function TransactionsPage({
   const [accountId, setAccountId] = useState("all");
   const [selectedMonth, setSelectedMonth] = useState("all");
   const [saveNotice, setSaveNotice] = useState("");
+  const [pendingOnly,setPendingOnly]=useState(reviewRequest);
+  const [bulkCategory,setBulkCategory]=useState("");
+  const [bulkBusy,setBulkBusy]=useState(false);
+  useEffect(()=>{if(reviewRequest){setPendingOnly(true);setAccountId("all");setSelectedMonth("all");acknowledgeReview();}},[reviewRequest,acknowledgeReview]);
   useEffect(() => {
     if (!editRequest) return;
     const target = transactions.find(t => t.id === editRequest);
@@ -598,12 +607,13 @@ function TransactionsPage({
   useEffect(() => {
     if (selectedMonth !== "all" && !accountMonths.includes(selectedMonth)) setSelectedMonth("all");
   }, [accountMonths, selectedMonth]);
-  useEffect(() => setSelectedIds(new Set()), [accountId, selectedMonth]);
+  useEffect(() => {setSelectedIds(new Set());setBulkCategory("");}, [accountId, selectedMonth, search, type, pendingOnly]);
   const monthTransactions = transactions.filter(
     t => (accountId === "all" || t.accountId === accountId) && (selectedMonth === "all" || t.date.startsWith(selectedMonth)),
   );
   const filtered = monthTransactions.filter(
     (t) =>
+      (!pendingOnly || !t.reviewed) &&
       (type === "all" || t.type === type) &&
       `${t.description} ${t.notes || ""} ${accounts.find(a=>a.id===t.accountId)?.name || ""} ${categories.find(c=>c.id===t.categoryId)?.name || ""} ${t.date} ${t.amount}`.toLowerCase().includes(search.toLowerCase()),
   );
@@ -623,16 +633,15 @@ function TransactionsPage({
   );
   const remove = async (t: Transaction) => {
     if (confirm(`¿Eliminar "${t.description}"?`)) {
-      await deleteTransaction(t.id);
-      await refresh();
+      try {await deleteTransaction(t.id); await refresh();setSaveNotice("Movimiento eliminado. Puedes deshacer la última operación.");}
+      catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo eliminar.");}
     }
   };
   const removeSelected = async () => {
     const ids = [...selectedIds];
     if (!ids.length || !confirm(`¿Eliminar los ${ids.length} movimientos seleccionados?`)) return;
-    await deleteTransactions(ids);
-    setSelectedIds(new Set());
-    await refresh();
+    try {await deleteTransactions(ids); setSelectedIds(new Set()); await refresh();setSaveNotice("Movimientos eliminados. Puedes deshacer la última operación.");}
+    catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo eliminar.");}
   };
   const removeAll = async () => {
     if (accountId==="all") return;
@@ -640,13 +649,31 @@ function TransactionsPage({
     if (
       !count ||
       !confirm(
-        `¿Eliminar TODOS los ${count} movimientos de "${selectedAccount?.name || "esta cuenta"}"? Esta acción no se puede deshacer.`,
+        `¿Eliminar TODOS los ${count} movimientos de "${selectedAccount?.name || "esta cuenta"}"? Podrás deshacer esta operación mientras sea la última modificación.`,
       )
     )
       return;
-    await deleteAccountTransactions(accountId);
-    setSelectedIds(new Set());
-    await refresh();
+    try {await deleteAccountTransactions(accountId); setSelectedIds(new Set()); await refresh();setSaveNotice("Movimientos borrados. Puedes deshacer la última operación.");}
+    catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo eliminar.");}
+  };
+  const selectedRows=filtered.filter(t=>selectedIds.has(t.id));
+  const selectedType=selectedRows.length && selectedRows.every(t=>t.type===selectedRows[0]!.type&&t.type!=="transfer"&&!t.transferPairId)?selectedRows[0]!.type:"";
+  const undoRecord=settings.transactionHistory?.[0];
+  const doBulk=async(action:"category"|"review"|"undo")=>{
+    if(bulkBusy)return;
+    const ids=selectedRows.map(t=>t.id);
+    if(action==="undo"&&!confirm(`¿Deshacer: ${undoRecord?.label}? Si hay periodos conciliados, revisa sus saldos.`))return;
+    if(action==="category"&&!confirm(`¿Cambiar la categoría de ${ids.length} movimientos? Se recordará tu corrección.`))return;
+    if(action==="review"&&!confirm(`¿Confirmas que has revisado ${ids.length} movimientos?`))return;
+    setBulkBusy(true);
+    try {
+      if(action==="undo")await undoLastTransactionChange();
+      else if(action==="review")await markTransactionsReviewed(ids);
+      else await changeTransactionCategories(ids,bulkCategory);
+      setSelectedIds(new Set());setBulkCategory("");await refresh();
+      setSaveNotice(action==="undo"?"Última modificación deshecha. Revisa la conciliación si afecta a un periodo cerrado.":"Movimientos actualizados.");
+    }catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo completar la operación.");}
+    finally{setBulkBusy(false);}
   };
   const allVisibleSelected = filtered.length > 0 && filtered.every((t) => selectedIds.has(t.id));
   return (
@@ -705,6 +732,8 @@ function TransactionsPage({
             <option value="expense">Gastos</option>
             <option value="transfer">Transferencias</option>
           </select>
+          <button className={pendingOnly?"primary":"secondary-action"} onClick={()=>setPendingOnly(v=>!v)} aria-pressed={pendingOnly}>{pendingOnly?"Pendientes seleccionados":"Pendientes de revisar"} ({transactions.filter(t=>!t.reviewed).length})</button>
+          <button className="secondary-action" disabled={!undoRecord||bulkBusy} onClick={()=>void doBulk("undo")} title={undoRecord?.label||"Sin modificaciones"}>Deshacer último cambio</button>
           <button
             className="primary"
             onClick={() =>
@@ -727,6 +756,12 @@ function TransactionsPage({
             Borrar todos de esta cuenta
           </button>
         </div>
+        {selectedRows.length>0&&<div className="bulk-toolbar">
+          <b>{selectedRows.length} seleccionados</b>
+          {selectedType&&<><select aria-label="Nueva categoría del lote" value={bulkCategory} onChange={e=>setBulkCategory(e.target.value)}><option value="">Cambiar categoría…</option><CategoryOptions categories={categories.filter(c=>c.type===selectedType)}/></select><button className="primary" disabled={!bulkCategory||bulkBusy} onClick={()=>void doBulk("category")}>Aplicar categoría</button></>}
+          <button className="secondary-action" disabled={bulkBusy} onClick={()=>void doBulk("review")}>Marcar revisados</button>
+        </div>}
+        {undoRecord&&<p className="home-note">Última modificación: {undoRecord.label}. Se conserva un historial cifrado de las últimas 20 operaciones.</p>}
         {saveNotice && <p className="notice" role="status">{saveNotice}</p>}
         <div className="table-wrap">
           <table>
@@ -780,6 +815,7 @@ function TransactionsPage({
                   <td>{formatDate(t.date)}</td>
                   <td>
                     <button className="movement-concept" title="Editar movimiento" onClick={()=>setEdit(editSource(t,transactions))}>{t.description}</button>
+                    {!t.reviewed&&<small className="block danger-text">Pendiente de revisar</small>}
                     {t.notes && <small className="block">{t.notes}</small>}
                   </td>
                   <td>{accounts.find(a=>a.id===t.accountId)?.name || "Cuenta no encontrada"}</td>
@@ -827,7 +863,7 @@ function TransactionsPage({
             await saveTransactionEntry(t);
             await refresh();
             setEdit(null);
-            setAccountId("all"); setSelectedMonth("all"); setType("all"); setSearch("");
+            setAccountId("all"); setSelectedMonth("all"); setType("all"); setSearch(""); setPendingOnly(false);
             setSelectedIds(new Set());
             setSaveNotice("Movimiento guardado. Saldos y presupuesto actualizados.");
           }}
@@ -949,7 +985,7 @@ function TransactionModal({
             <X />
           </button>
         </div>
-        {isExisting && <p className="home-note">Origen: {value.source === "pdf" ? "Extracto PDF" : value.source === "csv" ? "Extracto CSV" : value.source === "backup" ? "Copia de seguridad" : "Registro manual o asistente"}{value.sourceFile ? " · " + value.sourceFile : ""}</p>}
+        {isExisting && <p className="home-note">Origen: {value.source === "pdf" ? "Extracto PDF" : value.source === "csv" ? "Extracto CSV" : value.source === "backup" ? "Copia de seguridad" : value.source==="receipt" ? "Foto de ticket" : "Registro manual o asistente"}{value.sourceFile ? " · " + value.sourceFile : ""}</p>}
         {originallyLinked && <p className="notice">Transferencia vinculada: se editará desde la cuenta de origen. Sus dos lados se actualizarán juntos. Si cambias el tipo, se eliminará el asiento vinculado.</p>}
         {isHistorical && <p className="notice">Este movimiento afecta a un periodo ya conciliado. El saldo real de cierre indicado por ti se conserva; revisa la conciliación si cambias la fecha, la cuenta o el importe.</p>}
         <fieldset className="movement-fields" disabled={saving}><div className="form-grid">
@@ -1291,6 +1327,11 @@ function ImportPage({
     const selected = candidates.filter((c) => c.selected && !c.duplicate);
     const time = new Date().toISOString();
     try {
+      if (!selected.length) throw new Error("Selecciona al menos un movimiento.");
+      if(selected.some(c=>!validDate(c.date)||!c.description.trim()||!Number.isFinite(c.amount)||!c.amount||
+        !accounts.some(a=>a.id===c.accountId)||!categories.some(cat=>cat.id===c.categoryId&&cat.type===c.type)||
+        (c.type==="income"&&c.amount<0)||(c.type==="expense"&&c.amount>0)))
+        throw new Error("Comprueba las fechas, categorías y signos de los importes antes de guardar.");
       await saveTransactions(
       selected.map((c) => ({
         id: uid(),
@@ -1302,7 +1343,9 @@ function ImportPage({
         accountId: c.accountId,
         source: fileName.endsWith(".pdf") ? "pdf" : "csv",
         sourceFile: fileName,
-        reviewed: c.confidence >= 0.8,
+        importedDescription:c.originalDescription||c.description,
+        reviewed: Boolean(c.categoryConfirmed),
+        ...(c.categoryConfirmed ? {categoryConfirmed:true}:{}),
         excluded: false,
         createdAt: time,
         updatedAt: time,
@@ -1418,7 +1461,7 @@ function ImportPage({
                         value={c.categoryId}
                         onChange={(e) => {
                           const cat = categories.find((x) => x.id === e.target.value);
-                          update(c.id, { categoryId: e.target.value, type: cat?.type || c.type });
+                          update(c.id, { categoryId: e.target.value, type: cat?.type || c.type, categoryConfirmed:true });
                         }}
                       >
                         <CategoryOptions
@@ -1437,7 +1480,7 @@ function ImportPage({
                         onChange={(e) => update(c.id, { amount: Number(e.target.value) })}
                       />
                     </td>
-                    <td>{Math.round(c.confidence * 100)}%</td>
+                    <td>{Math.round(c.confidence * 100)}%{c.learned&&<small className="block positive">Categoría aprendida</small>}{c.categoryConfirmed&&<small className="block positive">Confirmada</small>}</td>
                   </tr>
                 ))}
               </tbody>

@@ -42,6 +42,8 @@ export function applyTransactionEntry(
     clean.createdAt=existing.createdAt;
     clean.source=existing.source;
     if (existing.sourceFile) clean.sourceFile=existing.sourceFile; else delete clean.sourceFile;
+    if (existing.importedDescription)clean.importedDescription=existing.importedDescription;
+    else if (existing.source==="pdf"||existing.source==="csv")clean.importedDescription=existing.description;
     if (clean.description!==existing.description) delete clean.merchant;
   }
   if (clean.type !== "transfer") {
@@ -97,6 +99,7 @@ export function applyTransactionEntry(
     createdAt:oldPair?.createdAt || existing?.createdAt || time,
   };
   if (oldPair?.sourceFile) pair.sourceFile=oldPair.sourceFile; else delete pair.sourceFile;
+  if(oldPair?.importedDescription)pair.importedDescription=oldPair.importedDescription;else if(oldPair?.source==="pdf"||oldPair?.source==="csv")pair.importedDescription=oldPair.description;else delete pair.importedDescription;
   check(pair,oldPair);
   return [...remaining,clean,pair];
 }

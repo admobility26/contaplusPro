@@ -1,4 +1,4 @@
-# ContaPlus Pro · Escritorio macOS 0.4.1
+# ContaPlus Pro · Escritorio macOS 0.5.0
 
 ## Instalación de la edición para Apple Silicon
 
@@ -19,6 +19,16 @@
 - Privilegios mínimos: protocolo local seguro, aislamiento de contexto y sandbox del renderizador, sin Node.js en la interfaz, bloqueo de navegación externa y permisos, política de contenido restringida a recursos locales.
 - Se vuelve a mostrar el bloqueo de contraseña al bloquear el sistema o reanudarlo tras la suspensión. La aplicación impide dos instancias simultáneas.
 - Dictado: utiliza el Dictado de macOS desde el teclado tras activar la opción en Ajustes del Sistema. ContaPlus no solicita acceso al micrófono. La configuración y procesamiento del dictado del sistema dependen de macOS.
+
+## Novedades 0.5.0 · asistente práctico
+
+- Escribe varios movimientos separados por punto y coma o saltos de línea, o unidos con «y» si cada importe está expresado en euros. Por ejemplo: «He gastado 85 € en Eroski y 40 € en gasolina, los dos con la VISA». El lote es editable y se confirma atómicamente. Los pagos futuros se registran individualmente. En los lotes se emplean reglas locales y categorías aprendidas; la IA opcional interpreta movimientos individuales.
+- La cuenta habitual es opcional, se guarda cifrada y solo se usa como propuesta cuando no se ha mencionado una cuenta.
+- Foto de ticket: JPG, PNG o WebP de hasta 15 MB, OCR local; verifica el texto, el total y la fecha. Si hay varios totales o no hay fecha inequívoca, se dejan en blanco. La IA opcional recibe únicamente el concepto de clasificación, no la imagen o el ticket completo.
+- El inicio estima el dinero libre hasta fin de mes a partir del efectivo contabilizado, gastos restantes, reserva de ahorro y deuda conocida de tarjetas. Excluye cuentas de ahorro e ingresos futuros. No es una garantía de liquidez.
+- Calendario de pagos pendientes e inferidos, simulador de cuotas con primer mes y reserva de ahorro, resumen mensual, edición de previsiones.
+- Bandeja de pendientes, selección y reclasificación masiva, y deshacer hasta las últimas 20 modificaciones contables (si no existen conflictos). Los movimientos vinculados se editan juntos. El historial permanece dentro de la caja cifrada y no se modifica el saldo real confirmado de una conciliación.
+- Las correcciones confirmadas se reutilizan para nuevos movimientos y extractos por concepto original y tipo; las liquidaciones de tarjeta y transferencias no se reclasifican como gastos automáticamente.
 
 ## Edición manual de movimientos
 
