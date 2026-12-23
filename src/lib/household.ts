@@ -481,7 +481,8 @@ export function projectBudget(
     return { month: m, income, expense, planned, margin: money(income - expense) };
   });
   const meaningful =
-    (historical.length >= 2 && incomeHistory.some((v) => v > 0)) || cfg.income !== undefined;
+    (historical.length >= 2 && incomeHistory.some((v) => v > 0)) ||
+    (cfg.income !== undefined && cfg.confirmedComplete === true);
   const alerts = monthly.filter(
     (c) =>
       c.delta >= Math.max(15, c.budget * 0.15) &&

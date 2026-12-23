@@ -67,7 +67,7 @@ export async function parseCsv(file:File,accountId:string,categories:Category[],
   const out:ImportCandidate[]=[]
   for(const line of lines.slice(1)){
     const cells=splitCsvLine(line,delim); if(cells.length<2)continue
-    const dateRaw=cells[dateI>=0?dateI:0]||''; const date=parseBankDate(dateRaw)||(/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)?dateRaw:''); if(!date)continue
+    const dateRaw=cells[dateI>=0?dateI:0]||''; const date=parseBankDate(dateRaw); if(!date)continue
     const description=cells[descI>=0?descI:1]||'Movimiento importado'
     let amount=NaN
     if(amtI>=0)amount=parseBankAmount(cells[amtI]||'')

@@ -107,6 +107,7 @@ export interface PlannedPayment {
 
 export interface HouseholdBudget {
   income?: number;
+  confirmedComplete?: boolean;
   /** Editable base budget, excluding separately planned payments. */
   categories?: Record<string, number>;
   planned?: PlannedPayment[];

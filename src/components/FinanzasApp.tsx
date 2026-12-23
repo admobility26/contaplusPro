@@ -152,6 +152,8 @@ function App({ onLock }: { onLock: () => void }) {
   const [month, setMonth] = useState(currentMonth);
   const [ready, setReady] = useState(false);
   const [sidebar, setSidebar] = useState(false);
+  const [moreNav, setMoreNav] = useState(false);
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [view]);
   const refresh = async () => {
     const d = await getAllData();
     setAccounts(d.accounts);
@@ -185,7 +187,7 @@ function App({ onLock }: { onLock: () => void }) {
           </button>
         </div>
         <nav>
-          {nav.map(([id, label, I]) => (
+          {nav.filter(([id]) => ["assistant","budget","reconcile","transactions","import","accounts"].includes(id) || moreNav || id === view).map(([id, label, I]) => (
             <button
               key={id}
               className={view === id ? "active" : ""}
@@ -198,6 +200,7 @@ function App({ onLock }: { onLock: () => void }) {
               <span>{label}</span>
             </button>
           ))}
+          <button type="button" onClick={() => setMoreNav(v => !v)} aria-expanded={moreNav}><Menu size={19}/><span>{moreNav ? "Menos opciones" : "Más opciones"}</span></button>
         </nav>
         <div className="privacy-card">
           <ShieldCheck size={18} />

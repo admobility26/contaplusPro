@@ -1,7 +1,7 @@
 import type { Category, ImportCandidate, Transaction } from '../types'
 import { classify, isLikelyDuplicate } from './finance'
 
-const DATE_RE=/(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/
+const DATE_RE=/(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?!\d)/
 const AMOUNT_RE=/([+-]?\s?(?:\d{1,3}(?:\.\d{3})+|\d+)[,.]\d{2}(?:\s*-)?)/g
 
 type BankProfile = {
@@ -32,9 +32,12 @@ export function detectBank(text:string) {
 }
 
 export function parseBankDate(dateText:string){
-  const m=dateText.match(DATE_RE); if(!m) return ''
-  let y=Number(m[3]); if(y<100)y+=2000
-  const month=Number(m[2]); const day=Number(m[1]);
+  const text=dateText.trim()
+  const iso=text.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  const m=text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/)
+  if(!iso&&!m)return ''
+  let y=Number(iso?iso[1]:m![3]); if(y<100)y+=2000
+  const month=Number(iso?iso[2]:m![2]); const day=Number(iso?iso[3]:m![1]);
   const valid=new Date(Date.UTC(y,month-1,day));
   if(y<1900||y>2100||valid.getUTCFullYear()!==y||valid.getUTCMonth()!==month-1||valid.getUTCDate()!==day)return ''
   return `${y.toString().padStart(4,'0')}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`

@@ -353,7 +353,7 @@ export function AssistantPage(
         <Mini
           label="Margen mensual previsto"
           value={report.meaningful ? euro.format(report.forecastMargin) : "Sin datos"}
-          tone={reportTone(report.forecastMargin)}
+          tone={report.meaningful ? reportTone(report.forecastMargin) : ""}
         />
         <Mini
           label="Avisos de presupuesto"
@@ -630,6 +630,7 @@ export function BudgetPage({
 }: Props) {
   const report = projectBudget(transactions, categories, settings, month);
   const [income, setIncome] = useState(settings.household?.income?.toString() || "");
+  const [complete, setComplete] = useState(settings.household?.confirmedComplete ?? false);
   const [limits, setLimits] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       Object.entries(settings.household?.categories || {}).map(([k, v]) => [k, String(v)]),
@@ -664,6 +665,7 @@ export function BudgetPage({
         throw new Error("Introduce presupuestos positivos o deja el campo vacío para estimarlo.");
       const household = {
         ...settings.household,
+        confirmedComplete: complete,
         categories: base,
         planned: plans ?? settings.household?.planned ?? [],
       };
@@ -728,7 +730,7 @@ export function BudgetPage({
       </section>
       {!report.meaningful && (
         <p className="notice">
-          Importa al menos dos meses anteriores o introduce ingresos y límites propios. No hay
+          Importa al menos dos meses anteriores o completa y confirma tu presupuesto. No hay
           información suficiente para estimar el margen.
         </p>
       )}
@@ -738,7 +740,7 @@ export function BudgetPage({
         <Mini
           label="Margen previsto del mes"
           value={report.meaningful ? euro.format(report.forecastMargin) : "Sin datos"}
-          tone={reportTone(report.forecastMargin)}
+          tone={report.meaningful ? reportTone(report.forecastMargin) : ""}
         />
         <Mini
           label="Pagos próximos en 12 meses"
@@ -800,6 +802,14 @@ export function BudgetPage({
             placeholder={String(report.income)}
             onChange={(e) => setIncome(e.target.value)}
           />
+        </label>
+        <label className="home-check">
+          <input
+            type="checkbox"
+            checked={complete}
+            onChange={(e) => setComplete(e.target.checked)}
+          />{" "}
+          He revisado los ingresos, gastos habituales, recibos anuales y cuotas de mi presupuesto.
         </label>
         <div className="table-wrap budget-table">
           <table>

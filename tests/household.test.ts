@@ -217,6 +217,24 @@ describe("Presupuesto y recurrencia", () => {
       false,
     ));
 });
+test("ingreso manual aislado no convierte un presupuesto incompleto en fiable", () => {
+  expect(
+    projectBudget(
+      [],
+      defaultCategories,
+      { ...defaultSettings, household: { income: 1500 } },
+      "2026-12",
+    ).meaningful,
+  ).toBe(false);
+  expect(
+    projectBudget(
+      [],
+      defaultCategories,
+      { ...defaultSettings, household: { income: 1500, confirmedComplete: true } },
+      "2026-12",
+    ).meaningful,
+  ).toBe(true);
+});
 describe("Conciliación", () => {
   test("distingue duplicado contable, faltante y diferencias en céntimos", () => {
     const rows = [r("1", "2026-12-01", "Mercadona", -20), r("2", "2026-12-05", "Otro", -40)];

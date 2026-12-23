@@ -14,4 +14,6 @@
 - No se cambia ni se transporta el contenedor IndexedDB anterior. La seguridad y los respaldos continúan en fase de validación; probar únicamente datos ficticios hasta completar las comprobaciones de Safari, recuperación y dependencias.
 
 ## Pruebas
+- Navegador Chromium con caja ficticia: creación, entrada conversacional, cuotas, importación CSV, corrección, conciliación, deshacer, bloqueo y desbloqueo incorrecto/correcto. Vista móvil comprobada. Safari y contraste de PDF/OCR todavía pendientes.
+- Se corrigió la interpretación de fechas ISO en el importador CSV y PDF. Un ingreso manual aislado no habilita la estimación de margen sin confirmar presupuesto completo.
 `bun test`, `bun run typecheck`, `bun run build`. Los casos sintéticos incluyen interpretación de importes europeos, clasificación, transferencias, cuotas, pagos periódicos, desviaciones, coincidencia uno-a-uno, filas ambiguas y saldo tras punto conciliado.
