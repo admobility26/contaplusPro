@@ -1,5 +1,5 @@
 "use strict";
-const { app, BrowserWindow, Menu, protocol, session, powerMonitor } = require("electron");
+const { app, BrowserWindow, Menu, protocol, session, powerMonitor, ipcMain } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
@@ -43,12 +43,20 @@ async function handle(request) {
   } catch { return new Response("No encontrado",{status:404}); }
 }
 let window;
+const localAI = require("./local-ai.cjs");
+function checkSender(event) {
+  if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+      event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== origin+"/desktop/index.html")
+    throw new Error("Origen no permitido.");
+}
+ipcMain.handle("local-ai:list", (event, provider) => {checkSender(event); return localAI.listModels(provider);});
+ipcMain.handle("local-ai:interpret", (event, input) => {checkSender(event); return localAI.interpret(input);});
 function showWindow(){
   if(window && !window.isDestroyed()){window.show();window.focus();return;}
   window = new BrowserWindow({
     title: "ContaPlus Pro", width: 1280, height: 900, minWidth: 800, minHeight: 600, backgroundColor:"#080c16",
     show:false, autoHideMenuBar:process.platform!=="darwin",
-    webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,devTools:false,webviewTag:false,allowRunningInsecureContent:false,spellcheck:false}
+    webPreferences:{preload:path.join(__dirname,"preload.cjs"),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,devTools:false,webviewTag:false,allowRunningInsecureContent:false,spellcheck:false}
   });
   const contents=window.webContents;
   contents.setWindowOpenHandler(()=>({action:"deny"}));

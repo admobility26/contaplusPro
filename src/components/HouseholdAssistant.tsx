@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { applyAISuggestion, type AIProvider } from "../lib/local-ai";
 import type {
   Account,
   AppSettings,
@@ -138,6 +139,12 @@ export function AssistantPage(
   const [answer, setAnswer] = useState("");
   const [history, setHistory] = useState<{ input: string; reply: string }[]>([]);
   const [busy, setBusy] = useState(false);
+  const [engine, setEngine] = useState<"rules" | AIProvider>("rules");
+  const [models, setModels] = useState<string[]>([]);
+  const [model, setModel] = useState("");
+  const [aiStatus, setAIStatus] = useState("");
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [aiBusy, setAIBusy] = useState(false);
   const [repeat, setRepeat] = useState("1");
   const [indefinite, setIndefinite] = useState(false);
   const report = projectBudget(transactions, categories, settings, month);
@@ -149,7 +156,22 @@ export function AssistantPage(
     setHistory((h) => [...h, { input, reply: text }]);
     setAnswer("");
   }
-  function analyze(input = message) {
+  async function detectModels() {
+    if (engine === "rules" || !window.contaPlusLocalAI) return;
+    setLoadingModels(true);
+    setModels([]);
+    setModel("");
+    try {
+      const found = await window.contaPlusLocalAI.listModels(engine);
+      setModels(found);
+      setModel(found[0] || "");
+      setAIStatus(found.length ? "Motor conectado. Selecciona un modelo local." : "No se encontraron modelos locales. Descarga y carga uno en el motor.");
+    } catch {
+      setAIStatus("No se pudo conectar. Abre el motor y comprueba su servidor local.");
+    } finally { setLoadingModels(false); }
+  }
+  async function analyze(input = message) {
+    if (aiBusy || busy) return;
     const text = input.trim();
     if (!text) return;
     const n = normalize(text);
@@ -190,7 +212,23 @@ export function AssistantPage(
       setMessage("");
       return;
     }
-    const next = parseEntry(text, accounts, categories, transactions);
+    let next = parseEntry(text, accounts, categories, transactions);
+    if (engine !== "rules" && model && window.contaPlusLocalAI) {
+      setAIBusy(true);
+      setAIStatus("Interpretando con el modelo local…");
+      try {
+        const suggestion = await window.contaPlusLocalAI.interpret({
+          provider:engine, model, message:text,
+          categories:categories.map(({id,name,type})=>({id,name,type})),
+        });
+        next = applyAISuggestion(next, suggestion, categories);
+        setAIStatus("Propuesta revisada por IA local. Comprueba los datos antes de guardar.");
+      } catch {
+        setAIStatus("La IA no pudo interpretar la consulta. Se utiliza el asistente por reglas.");
+      } finally { setAIBusy(false); }
+    } else if (engine !== "rules") {
+      setAIStatus("Sin modelo seleccionado: se utiliza el asistente por reglas.");
+    }
     setDraft(next);
     setIndefinite(false);
     setRepeat("1");
@@ -379,6 +417,35 @@ export function AssistantPage(
             ))}
           </div>
         )}
+        {typeof window !== "undefined" && window.contaPlusLocalAI && (
+          <section className="local-ai-controls">
+            <label>Motor del asistente
+              <select value={engine} disabled={loadingModels || aiBusy || busy} onChange={(e) => {
+                setEngine(e.target.value as "rules" | AIProvider);
+                setModels([]); setModel(""); setAIStatus("");
+              }}>
+                <option value="rules">Reglas · sin IA</option>
+                <option value="ollama">Ollama · IA local</option>
+                <option value="lmstudio">LM Studio · IA local</option>
+              </select>
+            </label>
+            {engine !== "rules" && <>
+              <div className="local-ai-models">
+                <button type="button" className="secondary-action" disabled={loadingModels || aiBusy || busy} onClick={detectModels}>
+                  {loadingModels ? "Buscando…" : "Detectar modelos"}
+                </button>
+                <label>Modelo
+                  <select value={model} disabled={loadingModels || aiBusy || busy || !models.length} onChange={e=>setModel(e.target.value)}>
+                    <option value="">Selecciona un modelo</option>
+                    {models.map(m=><option key={m} value={m}>{m}</option>)}
+                  </select>
+                </label>
+              </div>
+              <p className="home-note">Abre {engine === "ollama" ? "Ollama (modo sin nube, puerto 11434)" : "LM Studio (servidor local, puerto 1234)"} con un modelo descargado. Al interpretar, solo se envía el texto de este movimiento y las categorías al motor de tu Mac; no tus extractos ni historial. El motor externo puede conservar registros. Comprueba que funciona sin nube.</p>
+              {aiStatus && <p className="notice" role="status">{aiStatus}</p>}
+            </>}
+          </section>
+        )}
         <form
           className="chat-input"
           onSubmit={(e) => {
@@ -390,16 +457,17 @@ export function AssistantPage(
           <textarea
             id="entry-message"
             rows={3}
+            disabled={aiBusy || busy}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="He gastado 85,40 € en Mercadona con la Cuenta principal"
           />
           <div className="home-actions">
-            <button type="button" className="secondary-action" onClick={dictate}>
+            <button type="button" className="secondary-action" disabled={aiBusy || busy} onClick={dictate}>
               <Mic size={18} /> Dictado local
             </button>
-            <button type="submit" className="primary" disabled={!message.trim() || busy}>
-              <Send size={17} /> Interpretar
+            <button type="submit" className="primary" disabled={!message.trim() || busy || aiBusy}>
+              <Send size={17} /> {aiBusy ? "Interpretando…" : "Interpretar"}
             </button>
           </div>
         </form>
@@ -411,7 +479,7 @@ export function AssistantPage(
               "He comprado una lavadora de 600 € en 6 cuotas",
               "¿Cuánto puedo gastar este mes?",
             ].map((m) => (
-              <button key={m} onClick={() => analyze(m)}>
+              <button key={m} disabled={aiBusy || busy} onClick={() => analyze(m)}>
                 {m}
               </button>
             ))}

@@ -1,4 +1,4 @@
-# ContaPlus Pro · Escritorio macOS 0.3.0
+# ContaPlus Pro · Escritorio macOS 0.4.0
 
 ## Instalación de la edición para Apple Silicon
 
@@ -10,7 +10,7 @@
 
 ## Qué incluye
 
-- Asistente conversacional local por reglas y clasificación de movimientos; no se conecta a servicios externos de IA.
+- Asistente conversacional local por reglas y clasificación opcional con Ollama o LM Studio, conectados exclusivamente mediante sus API de loopback.
 - Registro de gastos, ingresos, cuentas, tarjetas, transferencias y pagos futuros.
 - Conciliación con PDF o CSV, correcciones confirmadas, historial y deshacer.
 - Presupuesto y previsión anual, detección de recurrencia y recomendaciones.
@@ -19,6 +19,16 @@
 - Privilegios mínimos: protocolo local seguro, aislamiento de contexto y sandbox del renderizador, sin Node.js en la interfaz, bloqueo de navegación externa y permisos, política de contenido restringida a recursos locales.
 - Se vuelve a mostrar el bloqueo de contraseña al bloquear el sistema o reanudarlo tras la suspensión. La aplicación impide dos instancias simultáneas.
 - Dictado: utiliza el Dictado de macOS desde el teclado tras activar la opción en Ajustes del Sistema. ContaPlus no solicita acceso al micrófono. La configuración y procesamiento del dictado del sistema dependen de macOS.
+
+## IA local opcional (Ollama o LM Studio)
+
+El motor por reglas sigue siendo el predeterminado. No es necesario instalar los dos programas y no se incluye un modelo de varios GB dentro del ZIP.
+
+- LM Studio: instala desde https://lmstudio.ai/, descarga un modelo instruct local (por ejemplo Qwen2.5 7B Instruct GGUF Q4_K_M), cárgalo y en Developer inicia el servidor en el puerto 1234, sin opción de exposición en red. Usa exclusivamente modelos descargados en el Mac, sin conectores remotos.
+- Ollama: instala desde https://ollama.com/. Descarga un modelo adecuado, por ejemplo `ollama pull qwen2.5:7b`. Para uso local exclusivo, en `~/.ollama/server.json` establece `"disable_ollama_cloud": true` conservando otros ajustes existentes y reinicia Ollama. Consulta https://docs.ollama.com/faq. La aplicación rechaza modelos anunciados como remotos o cloud, pero la configuración del motor externo depende del usuario.
+- En ContaPlus Pro, abre Asistente, selecciona el motor, pulsa Detectar modelos y escoge uno. Escribe un movimiento y pulsa Interpretar. Verifica y confirma la propuesta.
+
+La IA solo recibe el texto que acabas de escribir y los identificadores, nombres y tipos de tus categorías, por HTTP directo a 127.0.0.1. No recibe tu historial, archivos, saldo ni copia cifrada. Los motores externos pueden conservar sus propios registros. Los importes, fechas, cuentas, plazos y operaciones matemáticas siguen bajo las reglas deterministas y tu revisión. La IA propone tipo y categoría, no escribe directamente en la caja ni interpreta extractos; si falla, se utiliza la versión por reglas. La selección de motor se reinicia al salir del asistente.
 
 ## Datos y migración
 
