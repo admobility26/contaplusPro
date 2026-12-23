@@ -8,9 +8,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker
 
 export async function ocrPdf(file: File, onProgress?: (progress: number, message: string) => void) {
   const bytes = new Uint8Array(await file.arrayBuffer())
-  const pdf = await pdfjsLib.getDocument({ data: bytes }).promise
+  const pdf = await pdfjsLib.getDocument({ data: bytes, cMapUrl:"/pdfjs/cmaps/", cMapPacked:true, standardFontDataUrl:"/pdfjs/standard_fonts/", wasmUrl:"/pdfjs/wasm/", iccUrl:"/pdfjs/iccs/" }).promise
   const worker = await createWorker('spa', OEM.LSTM_ONLY, {
     workerPath:'/tesseract/worker.min.js',
+    workerBlobURL: false,
     corePath:'/tesseract/core',
     langPath:'/tesseract/lang',
     logger: (message) => {

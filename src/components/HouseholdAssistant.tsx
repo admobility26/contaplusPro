@@ -196,6 +196,11 @@ export function AssistantPage(
     setRepeat("1");
   }
   async function dictate() {
+    if (window.location.protocol === "contaplus:") {
+      document.getElementById("entry-message")?.focus();
+      setAnswer("Puedes dictar con la función Dictado de macOS desde el teclado. Configúrala en Ajustes del Sistema → Teclado → Dictado. ContaPlus no accede al micrófono directamente.");
+      return;
+    }
     try {
       const browser = window as unknown as {
         SpeechRecognition?: LocalSpeechConstructor;

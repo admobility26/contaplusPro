@@ -15,6 +15,10 @@ Asistente conversacional local por reglas, previsión doméstica a 12 meses con 
 - Importación CSV/PDF con revisión previa, OCR en español en el propio dispositivo y auditoría básica de duplicados.
 - Caja cifrada local (AES-256-GCM / PBKDF2), pantalla de contraseña y copias de seguridad cifradas.
 
+## Edición de escritorio macOS
+
+La edición 0.3.0 para Apple Silicon utiliza Electron con todos los recursos locales. Consulta [instalación y compilación](docs/desktop-mac.md).
+
 ## Desarrollo (ordenador)
 
 Requisitos: Node.js reciente y [Bun](https://bun.sh/) para el test de regresión.

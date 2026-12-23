@@ -33,7 +33,7 @@ async function readTextItems(page: Awaited<ReturnType<pdfjsLib.PDFDocumentProxy[
 
 export async function extractPdfText(file:File){
   const bytes=new Uint8Array(await file.arrayBuffer())
-  const pdf=await pdfjsLib.getDocument({data:bytes}).promise
+  const pdf=await pdfjsLib.getDocument({data:bytes, cMapUrl:"/pdfjs/cmaps/", cMapPacked:true, standardFontDataUrl:"/pdfjs/standard_fonts/", wasmUrl:"/pdfjs/wasm/", iccUrl:"/pdfjs/iccs/"}).promise
   let full=''
   const pages:string[]=[]
   for(let p=1;p<=pdf.numPages;p++){

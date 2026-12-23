@@ -1,0 +1,46 @@
+# ContaPlus Pro · Escritorio macOS 0.3.0
+
+## Instalación de la edición para Apple Silicon
+
+1. Descomprime el ZIP en el Mac. Contiene **ContaPlus Pro.app**, una aplicación completa para macOS 13 o posterior con chip Apple (M1–M5 y siguientes compatibles).
+2. Arrastra la aplicación a **Aplicaciones**. No requiere Node.js, npm, navegador, cuenta Cloudflare ni conexión a internet para el funcionamiento habitual.
+3. Abre la app desde Aplicaciones. Es una compilación de pruebas con firma local ad hoc, sin certificado Developer ID ni notarización de Apple. Si macOS muestra una advertencia, la recomendación es comprobar primero que proviene de una fuente de confianza y verificar la integridad del ZIP. No desactives Gatekeeper ni elimines restricciones globales.
+4. Crea una contraseña de al menos 12 caracteres. No hay recuperación remota: guarda una copia cifrada en un lugar seguro y conserva la contraseña.
+5. Usa datos ficticios en esta fase. Se ha probado el motor de escritorio en Linux, no se ha ejecutado este binario ARM64 en macOS. El reconocimiento de formatos de extracto reales sigue requiriendo validación.
+
+## Qué incluye
+
+- Asistente conversacional local por reglas y clasificación de movimientos; no se conecta a servicios externos de IA.
+- Registro de gastos, ingresos, cuentas, tarjetas, transferencias y pagos futuros.
+- Conciliación con PDF o CSV, correcciones confirmadas, historial y deshacer.
+- Presupuesto y previsión anual, detección de recurrencia y recomendaciones.
+- Extracción de texto y OCR local de PDF con modelos en español, fuentes, mapas de caracteres y binarios WASM empaquetados.
+- Cifrado AES-256-GCM y exportación/restauración de copias cifradas.
+- Privilegios mínimos: protocolo local seguro, aislamiento de contexto y sandbox del renderizador, sin Node.js en la interfaz, bloqueo de navegación externa y permisos, política de contenido restringida a recursos locales.
+- Se vuelve a mostrar el bloqueo de contraseña al bloquear el sistema o reanudarlo tras la suspensión. La aplicación impide dos instancias simultáneas.
+- Dictado: utiliza el Dictado de macOS desde el teclado tras activar la opción en Ajustes del Sistema. ContaPlus no solicita acceso al micrófono. La configuración y procesamiento del dictado del sistema dependen de macOS.
+
+## Datos y migración
+
+Los datos se guardan en la caja cifrada local de la aplicación, en
+`~/Library/Application Support/ContaPlus Pro Desktop/`. Este contenedor es independiente del navegador. La ruta no cambia al reemplazar la aplicación por una nueva versión con el mismo identificador.
+
+Para recuperar la información de la versión web, exporta la copia cifrada de esa versión desde Ajustes y restáurala manualmente desde esta aplicación con la contraseña original. El respaldo sustituye la caja actual: exporta antes una copia si ya contiene datos. Nunca subas extractos ni copias al repositorio.
+
+No hay sincronización automática ni nube. El programa no tiene actualización automática; conserva la carpeta de datos y realiza copias antes de instalar una versión nueva.
+
+## Desarrollo y compilación
+
+Desde el repositorio, con una versión actual de Node.js:
+
+```sh
+npm install
+npm run typecheck
+npm run desktop:build
+npm run desktop:package:mac
+```
+
+El paquete se genera en `desktop-build/packages/ContaPlus Pro-darwin-arm64/`.
+Se fija Electron 45.8.2 y Electron Packager 20.3.1. El build estático reutiliza la misma interfaz y motor financiero sin desplegar el servidor web. Ejecuta las pruebas de lógica con Bun (`bun test`). En un Mac se debe validar el arranque, la firma y los diálogos de selección/descarga antes de distribución real; para distribución general se necesitaría un certificado Developer ID y notarización válidos.
+
+La prueba sintética del motor Electron con protocolo local verificó creación de caja, registro, una previsión de seis cuotas, conciliación CSV/deshacer, PDF con texto, OCR de PDF de imagen, contraseña incorrecta/correcta y contenido cifrado. En el entorno Linux de prueba se omitió el singleton y se auto-confirmó un diálogo únicamente a causa de restricciones del entorno gráfico; el binario Mac conserva singleton y confirmaciones.
