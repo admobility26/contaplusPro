@@ -2,6 +2,7 @@ import type { Account, AppSettings, BackupData, Category, Transaction } from "..
 import { defaultAccounts, defaultCategories, defaultSettings } from "./defaults";
 import { readVaultData, updateVaultData } from "./secure-vault";
 import { balanceAt, dayBefore, cents } from "./household";
+import { applyTransactionEntry } from "./transaction-entry";
 
 /** This application never opens, modifies or deletes the old app's IndexedDB. */
 export function getInitialData(): BackupData {
@@ -69,55 +70,9 @@ export async function saveTransaction(txn: Transaction) {
   });
 }
 
-const norm = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
-
 export async function saveTransactionEntry(txn: Transaction) {
-  await updateVaultData((data) => {
-    const existing = data.transactions.find((row) => row.id === txn.id);
-    const effectiveAmount =
-      txn.type === "transfer" && txn.transferAccountId ? -Math.abs(txn.amount) : txn.amount;
-    const duplicate = data.transactions.some((row) =>
-      row.id !== txn.id &&
-      row.id !== existing?.transferPairId &&
-      row.accountId === txn.accountId &&
-      row.date === txn.date &&
-      Math.abs(row.amount - effectiveAmount) < 0.005 &&
-      norm(row.description) === norm(txn.description),
-    );
-    if (duplicate) throw new Error("Ya existe un movimiento igual en esta cuenta y fecha.");
-    const updated = data.transactions.filter((row) =>
-      row.id !== txn.id && row.id !== existing?.transferPairId,
-    );
-    if (txn.type === "transfer" && txn.transferAccountId) {
-      if (txn.transferAccountId === txn.accountId)
-        throw new Error("La cuenta de destino debe ser diferente de la de origen.");
-      const pairId = existing?.transferPairId || txn.transferPairId || crypto.randomUUID();
-      const time = new Date().toISOString();
-      updated.push({
-        ...txn,
-        amount: -Math.abs(txn.amount),
-        categoryId: "transfer",
-        transferPairId: pairId,
-        updatedAt: time,
-      });
-      updated.push({
-        ...txn,
-        id: pairId,
-        accountId: txn.transferAccountId,
-        transferAccountId: txn.accountId,
-        transferPairId: txn.id,
-        amount: Math.abs(txn.amount),
-        categoryId: "transfer",
-        source: "manual",
-        createdAt: existing?.createdAt || time,
-        updatedAt: time,
-      });
-    } else {
-      const clean = { ...txn };
-      delete clean.transferPairId;
-      updated.push(clean);
-    }
-    data.transactions = updated;
+  await updateVaultData(data => {
+    data.transactions = applyTransactionEntry(data.transactions, txn, data.accounts, data.categories);
   });
 }
 

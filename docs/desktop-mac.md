@@ -1,4 +1,4 @@
-# ContaPlus Pro · Escritorio macOS 0.4.0
+# ContaPlus Pro · Escritorio macOS 0.4.1
 
 ## Instalación de la edición para Apple Silicon
 
@@ -19,6 +19,10 @@
 - Privilegios mínimos: protocolo local seguro, aislamiento de contexto y sandbox del renderizador, sin Node.js en la interfaz, bloqueo de navegación externa y permisos, política de contenido restringida a recursos locales.
 - Se vuelve a mostrar el bloqueo de contraseña al bloquear el sistema o reanudarlo tras la suspensión. La aplicación impide dos instancias simultáneas.
 - Dictado: utiliza el Dictado de macOS desde el teclado tras activar la opción en Ajustes del Sistema. ContaPlus no solicita acceso al micrófono. La configuración y procesamiento del dictado del sistema dependen de macOS.
+
+## Edición manual de movimientos
+
+En **Movimientos**, la vista inicial muestra todas las cuentas y todo el histórico, incluidas las cuentas archivadas. Busca por concepto, categoría, cuenta o fecha y pulsa **Editar** (también puedes pulsar el concepto). Tras registrar un movimiento en el asistente puedes abrir directamente su editor. Puedes corregir fecha, importe, concepto, tipo, categoría, cuenta o tarjeta, notas, revisión y datos de cuotas. Se conserva el origen de los extractos importados. Los dos apuntes de las transferencias vinculadas se actualizan juntos; si la edición afecta a un periodo conciliado, se conserva el saldo real confirmado y conviene volver a conciliar. El saldo contable del listado y el presupuesto se recalculan tras guardar.
 
 ## IA local opcional (Ollama o LM Studio)
 

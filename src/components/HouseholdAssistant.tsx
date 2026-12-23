@@ -131,13 +131,13 @@ type LocalSpeechConstructor = {
   available?: (o: { langs: string[]; processLocally: boolean }) => Promise<string>;
 };
 export function AssistantPage(
-  props: Props & { go: (page: "budget" | "reconcile" | "import" | "accounts") => void },
+  props: Props & { go: (page: "budget" | "reconcile" | "import" | "accounts") => void; editMovement: (id:string)=>void },
 ) {
-  const { accounts, categories, transactions, settings, month, refresh, go } = props;
+  const { accounts, categories, transactions, settings, month, refresh, go, editMovement } = props;
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState<DraftEntry | null>(null);
   const [answer, setAnswer] = useState("");
-  const [history, setHistory] = useState<{ input: string; reply: string }[]>([]);
+  const [history, setHistory] = useState<{ input: string; reply: string; transactionId?:string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [engine, setEngine] = useState<"rules" | AIProvider>("rules");
   const [models, setModels] = useState<string[]>([]);
@@ -152,8 +152,8 @@ export function AssistantPage(
     .filter((a) => a.active && ["checking", "savings", "cash", "paypal"].includes(a.type))
     .reduce((s, a) => s + balanceAt(a, transactions, localDate()), 0);
   const set = (change: Partial<DraftEntry>) => setDraft((d) => (d ? { ...d, ...change } : d));
-  function reply(input: string, text: string) {
-    setHistory((h) => [...h, { input, reply: text }]);
+  function reply(input: string, text: string, transactionId?:string) {
+    setHistory((h) => [...h, { input, reply: text, ...(transactionId ? {transactionId} : {}) }]);
     setAnswer("");
   }
   async function detectModels() {
@@ -366,6 +366,7 @@ export function AssistantPage(
         reply(
           message,
           `Guardado: ${d.description} · ${euro.format(tx.amount)} · ${accounts.find((a) => a.id === d.accountId)?.name} · ${categories.find((c) => c.id === d.categoryId)?.name}.`,
+          tx.id,
         );
       }
       setDraft(null);
@@ -411,7 +412,7 @@ export function AssistantPage(
                 <div className="user-bubble">{h.input}</div>
                 <div className="assistant-bubble">
                   <Bot size={19} />
-                  <span>{h.reply}</span>
+                  <div><span>{h.reply}</span>{h.transactionId && <button className="secondary-action assistant-edit" disabled={busy || aiBusy} onClick={()=>editMovement(h.transactionId!)}>Editar movimiento</button>}</div>
                 </div>
               </div>
             ))}

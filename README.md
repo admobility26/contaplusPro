@@ -17,7 +17,7 @@ Asistente conversacional local por reglas, previsión doméstica a 12 meses con 
 
 ## Edición de escritorio macOS
 
-La edición 0.4.0 para Apple Silicon utiliza Electron con todos los recursos locales y permite elegir Ollama o LM Studio para clasificar movimientos de forma opcional. Consulta [instalación y compilación](docs/desktop-mac.md).
+La edición 0.4.1 para Apple Silicon utiliza Electron con todos los recursos locales y permite elegir Ollama o LM Studio para clasificar movimientos de forma opcional. Todos los movimientos guardados son editables desde el histórico o desde la confirmación del asistente. Consulta [instalación y compilación](docs/desktop-mac.md).
 
 ## Desarrollo (ordenador)
 

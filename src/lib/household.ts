@@ -175,7 +175,7 @@ export function parseEntry(
     );
   description = description
     .replace(
-      /\b(?:he|ayer|hoy|gastado|gasto|he pagado|pagado|pago|comprado|compra|cobrado|cobro|ingresado|ingreso|traspasado|traspaso|transferido|transferencia interna|tengo que pagar|voy a pagar|pagaré|con|desde|hacia|para|de|la|el|en|a|por|del|al|tarjeta|cuenta)\b/gi,
+      /(?<![\p{L}\p{N}_])(?:he|ayer|hoy|gastado|gasto|he pagado|pagado|pago|comprado|compra|cobrado|cobro|ingresado|ingreso|traspasado|traspaso|transferido|transferencia interna|tengo que pagar|voy a pagar|pagaré|con|desde|hacia|para|de|la|el|en|a|por|del|al|tarjeta|cuenta)(?![\p{L}\p{N}_])/giu,
       " ",
     )
     .replace(/\s+/g, " ")
