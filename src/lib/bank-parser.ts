@@ -120,7 +120,7 @@ export function parseBankTextDetailed(text:string, accountId:string, categories:
     const category=specializedCategory(line,categories)??classify(classificationText,amount,categories)!
     const type=category.type==='transfer'?'transfer':amount>=0?'income':'expense'
     const candidate:ImportCandidate={id:crypto.randomUUID(),date,description,amount,type,categoryId:category.id,accountId,confidence:ambiguous?0.35:/[+-]/.test(chosen.raw)?0.88:0.68,duplicate:false,selected:!ambiguous}
-    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,candidates as Transaction[])
+    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,candidates)
     if(candidate.duplicate) candidate.selected=false
     candidates.push(candidate)
   }

@@ -19,7 +19,7 @@ export function classify(description:string, amount:number, categories:Category[
   return categories.find(c=>c.id===(txType==='income'?'inc-other':'exp-other')) ?? categories[0]!
 }
 
-export function isLikelyDuplicate(candidate:{date:string;description:string;amount:number;accountId:string}, transactions:Transaction[]){
+export function isLikelyDuplicate(candidate:{date:string;description:string;amount:number;accountId:string}, transactions:Pick<Transaction,"date"|"description"|"amount"|"accountId">[]){
   const norm=(s:string)=>s.toLowerCase().replace(/\s+/g,' ').trim()
   return transactions.some(t=>t.accountId===candidate.accountId && t.date===candidate.date && Math.abs(t.amount-candidate.amount)<0.005 && norm(t.description)===norm(candidate.description))
 }

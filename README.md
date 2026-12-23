@@ -4,6 +4,10 @@
 
 > **Fase de pruebas.** No introducir extractos ni saldos reales hasta superar las pruebas de seguridad, migración e integridad bancaria descritas en [docs/fase-1-seguridad.md](docs/fase-1-seguridad.md).
 
+## Fase 2 (desarrollo)
+
+Asistente conversacional local por reglas, previsión doméstica a 12 meses con pagos futuros, análisis recurrente y conciliación con revisión y deshacer. Consulta [fase 2: asistente doméstico](docs/fase-2-asistente.md).
+
 ## Lo que ya incluye
 
 - Cuentas corrientes, tarjetas, préstamos, hipotecas y saldos manuales.

@@ -75,7 +75,7 @@ export async function parseCsv(file:File,accountId:string,categories:Category[],
     if(!Number.isFinite(amount))continue
     const category=classify(description,amount,categories)!; const type=category.type==='transfer'?'transfer':amount>=0?'income':'expense'
     const candidate={id:uuid(),date,description,amount,type,categoryId:category.id,accountId,confidence:0.92,duplicate:false,selected:true} as ImportCandidate
-    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,out as Transaction[]); if(candidate.duplicate)candidate.selected=false; out.push(candidate)
+    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,out); if(candidate.duplicate)candidate.selected=false; out.push(candidate)
   }
   return out
 }

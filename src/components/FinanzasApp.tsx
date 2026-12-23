@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
+  Bot,
+  CalendarDays,
   BookOpenCheck,
   CircleDollarSign,
   Download,
@@ -68,7 +70,12 @@ import { extractPdfText, parseBankTextDetailed, parseCsv } from "../lib/parser";
 import { ocrPdf } from "../lib/ocr";
 import { createVault, exportEncryptedBackup, lockVault, restoreEncryptedBackup, unlockVault, vaultExists } from "../lib/secure-vault";
 
+import { AssistantPage, BudgetPage, ReconcilePage } from "./HouseholdAssistant";
+
 const nav = [
+  ["assistant", "Asistente", Bot],
+  ["budget", "Presupuesto y cuotas", CalendarDays],
+  ["reconcile", "Conciliar saldo", FileSearch],
   ["dashboard", "Resumen", BarChart3],
   ["transactions", "Movimientos", ReceiptText],
   ["import", "Importar", Upload],
@@ -133,7 +140,7 @@ function runningAccountBalances(account: Account | undefined, transactions: Tran
 }
 
 function App({ onLock }: { onLock: () => void }) {
-  const [view, setView] = useState<View>("dashboard");
+  const [view, setView] = useState<View>("assistant");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -216,6 +223,10 @@ function App({ onLock }: { onLock: () => void }) {
           <button type="button" className="icon-btn" title="Bloquear caja cifrada" aria-label="Bloquear caja cifrada" onClick={() => { lockVault(); onLock(); }}><LockKeyhole size={20} /></button>
         </header>
         <div className="content">
+          {view === "assistant" && <AssistantPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} go={setView} />}
+          {view === "budget" && <BudgetPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} />}
+          {view === "reconcile" && <ReconcilePage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} />}
+
           {view === "dashboard" && (
             <Dashboard
               transactions={transactions}
