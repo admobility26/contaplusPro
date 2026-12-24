@@ -176,32 +176,104 @@ export function resolveAgentActions(actions:AgentAction[],state:AgentContext,tod
   return a;
  });
 }
-function localAccountCreation(input:string,state:AgentContext):AgentResult|null {
+/** Recognizes creation of accounts, not registration of a transaction IN an account. */
+export function isAccountCreationIntent(input:string){
  const n=norm(input);
- if(input.includes("?")||/^(?:como|que|cuantas|puedo)\b/.test(n))return null;
- if(!/\b(?:crea|crear|configure|configura|anade|anadir|alta|abrir|registre|registrar)\b/.test(n)||!/\b(?:cuentas?|tarjetas?|fondo)\b/.test(n))return null;
- const matches=[...input.matchAll(/["“«]([^"”»\n]{1,80})["”»]/g)];
- let actions:AgentAction[]=matches.map((m,i)=>{
-  const segment=input.slice((m.index||0)+m[0].length,matches[i+1]?.index??input.length);
-  const a=norm(m[1]!+" "+segment);
-  // Descriptive text about closing an account is not an instruction to close it.
-  const kind=/(?:fondo (?:de )?inversion|ahorro|ahorrar)/.test(a)&&!/\b(?:gastos familia|nomina|laboral)\b/.test(norm(m[1]!))?"savings":/\b(?:visa|credito|tarjeta)\b/.test(norm(m[1]!))?"credit":"checking";
-  const balance=segment.match(/(?:saldo(?: inicial)?(?: de)?|con)\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:€|euros?)/i);
-  return {op:"create_account",name:m[1]!.trim(),kind,amount:balance?Number(balance[1]!.replace(",",".")):null,institution:"",destination:"",billingDay:null};
+ if(input.includes("?")||/^(?:como|que|cuantas|puedo)\b/.test(n))return false;
+ const matches=[...n.matchAll(/\b(?:crea(?:r|me|mos)?|configure|configura(?:r)?|anade|anadir|alta|abrir|registre|registrar)\s+((?:[\w]+\s+){0,5}?)(?:cuentas?|tarjetas?|fondos?)\b/g)];
+ return matches.some(m=>! /\b(?:gastos?|ingresos?|movimientos?|pagos?|transferencias?|compras?|categorias?|cuotas?)\b/.test(m[1]||""));
+}
+const knownAccountNames: [RegExp,string][]=[
+ [/^gastos familiares\b/i,"Gastos familiares"],[/^gastos\b/i,"Gastos"],[/^n[oó]mina\b/i,"Nómina"],[/^laboral\b/i,"Laboral"],
+ [/^fondo de inversi[oó]n\b/i,"Fondo de inversión"],[/^fondo de ahorro\b/i,"Fondo de ahorro"],[/^ahorro\b/i,"Ahorro"],
+ [/^efectivo\b/i,"Efectivo"],[/^paypal\b/i,"PayPal"],[/^visa\b/i,"VISA"]
+];
+function accountFromSegment(segment:string):{name:string;context:string}|null{
+ let text=segment.trim().replace(/^[,;\s]+|[,;\s]+$/g,"").replace(/^(?:y\s+|una?\s+|la\s+|el\s+)/i,"").trim();
+ const quoted=text.match(/^["“«]([^"”»\n]{1,80})["”»]/);
+ if(quoted)return {name:quoted[1]!.trim(),context:text};
+ // Descriptions are not part of the name. Preserve custom labels when explicitly delimited.
+ const boundary=text.search(/\s+(?:para|como|con saldo|destinad[ao]\s+a|de momento|por ahora|todas?\s+con)\b|\s*[,;:]\s*|\s+[–—-]\s+|\.\s+/i);
+ if(boundary>=0)text=text.slice(0,boundary).trim();
+ text=text.replace(/[.]+$/,"").trim();
+ if(!text)return null;
+ for(const [pattern,label] of knownAccountNames){
+  const match=text.match(pattern);
+  if(match){
+   const rest=text.slice(match[0].length).trim();
+   // Only shorten well-known labels when what follows clearly describes their use.
+   if(!rest||/^(?:mis|gastos?|ingresos?|donde|cobro|sueldo|ahorr|familiar|profesional|personal)\b/i.test(rest))
+    return {name:label,context:segment};
+  }
+ }
+ if(text.length>80||/\b(?:saldo|euros?|vamos|luego|primero|quiero|cuenta llamada)\b/i.test(text)||/\d+\s*[:.)]/.test(text))return null;
+ return {name:text,context:segment};
+}
+function openingBalance(segment:string):number|null{
+ if(/\bsaldo(?:\s+inicial)?\s+(?:(?:de|a)\s+)?(?:cero|0)\b/i.test(segment))return 0;
+ const match=segment.match(/(?:saldo(?: inicial)?(?: de)?|con)\s*([+-]?\s*(?:\d{1,3}(?:\.\d{3})+|\d+)(?:[,.]\d{1,2})?)\s*(?:€|euros?\b)/i);
+ if(!match)return null;
+ const raw=match[1]!.replace(/\s/g,"");
+ const value=Number(raw.includes(",")?raw.replace(/\./g,"").replace(",","."):/^[+-]?\d{1,3}(?:\.\d{3})+$/.test(raw)?raw.replace(/\./g,""):raw);
+ return Number.isFinite(value)?value:null;
+}
+function localAccountCreation(input:string,state:AgentContext):AgentResult|null {
+ if(!isAccountCreationIntent(input))return null;
+ const n=norm(input);
+ const namedList=[...input.matchAll(/["“«]([^"”»\n]{1,80})["”»]/g)];
+ let segments:{name:string;context:string}[]=[];
+ // Number markers are not amounts. Require at least two consecutive markers.
+ const numbered=[...input.matchAll(/(?:^|[\s,;])([1-9]\d?)\s*(?::\s*|[.)-]\s+)/g)];
+ if(numbered.length>=2&&numbered.every((m,i)=>Number(m[1])===i+1)){
+  const parsed=numbered.map((m,i)=>accountFromSegment(input.slice((m.index||0)+m[0].length,numbered[i+1]?.index??input.length)));
+  if(parsed.every((a):a is NonNullable<typeof a>=>!!a))segments=parsed;
+ } else if(namedList.length){
+  segments=namedList.map((m,i)=>({name:m[1]!.trim(),context:input.slice((m.index||0)+m[0].length,namedList[i+1]?.index??input.length)}));
+  if(/\bfondo (?:de )?inversion\b/.test(n)&&!segments.some(m=>/fondo|inversion/.test(norm(m.name))))segments.push({name:"Fondo de inversión",context:"ahorro"});
+ } else {
+  const list=input.match(/\b(?:cuentas|tarjetas|fondos)\s*(?:llamadas?\s*)?:\s*([\s\S]+)/i);
+  if(list){
+   const tail=list[1]!.replace(/(?:[.;]\s*|,\s*)?(?:de momento|por ahora|todas?\s+con|todos?\s+con)\b[\s\S]*$/i,"").trim();
+   const pieces=tail.includes(";")?tail.split(";"):/\b(?:para|como)\b/i.test(tail)?[]:tail.split(/,|\s+y\s+/i);
+   const parsed=pieces.filter(p=>p.trim()).map(accountFromSegment);
+   if(parsed.length&&parsed.every((a):a is NonNullable<typeof a>=>!!a))segments=parsed;
+  } else {
+   const one=input.match(/(?:crea(?:r)?|añade|anade|configura)\s+(?:una?\s+)?(?:cuenta|tarjeta)\s+(?:llamada\s+)?(.+)$/i);
+   if(one){const parsed=accountFromSegment(one[1]!);if(parsed)segments=[{...parsed,context:input}];}
+  }
+ }
+ // Do not guess missing labels, silently drop a numbered item, or inflate the user's list.
+ if(!segments.length||segments.length>20)return emptyResult({question:"Dime los nombres de las cuentas, separados por comas o numerados. No he registrado ningún gasto ni ingreso."});
+ const requestedCount=n.match(/\b(?:crea|crear|anade|anadir|configura)\s+(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|[2-9]|1[0-9]|20)\s+(?:cuentas|tarjetas)\b/);
+ const counts:Record<string,number>={dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};
+ if(requestedCount&&segments.length!==(counts[requestedCount[1]!]||Number(requestedCount[1])))return emptyResult({question:"No he identificado todos los nombres de las cuentas. Enuméralos y volveré a preparar la propuesta."});
+ const globalZero=/\b(?:todas?|todos?)\b.{0,70}\b(?:cero|0)\b/i.test(input);
+ const actions:AgentAction[]=segments.map(({name,context})=>{
+  const label=norm(name);
+  const kind=label.includes("paypal")?"paypal":/\b(?:visa|credito|tarjeta)\b/.test(label)||(/\b(?:tarjeta)\b/.test(n)&&segments.length===1)?"credit":/\befectivo\b/.test(label)?"cash":
+    /\b(?:fondo|ahorro|inversion)\b/.test(label)||(!/\b(?:gastos|nomina|laboral)\b/.test(label)&&/\b(?:ahorro|ahorrar)\b/.test(norm(context)))?"savings":"checking";
+  return {op:"create_account",name:name.trim(),kind,amount:openingBalance(context)??(globalZero?0:null),institution:"",destination:"",billingDay:null};
  });
- if(matches.length&&/\bfondo (?:de )?inversion\b/.test(n)&&!matches.some(m=>/fondo|inversion/.test(norm(m[1]!)))){
-  // The unquoted final fund is a separate account, not a feature of the preceding account.
-  const last=actions[actions.length-1];if(last?.op==="create_account"&&/laboral|gastos|nomina/.test(norm(last.name)))last.kind="checking";
-  actions.push({op:"create_account",name:"Fondo de inversión",kind:"savings",amount:null,institution:"",destination:"",billingDay:null});
+ const seen=new Set(state.accounts.map(a=>norm(a.name)));
+ const unique=actions.filter(a=>{if(a.op!=="create_account")return false;const key=norm(a.name);if(seen.has(key))return false;seen.add(key);return true;});
+ return emptyResult({actions:unique,question:unique.length?"He preparado las cuentas, no movimientos. Introduce el saldo anterior al primer apunte o usa «Poner saldos pendientes a 0 €» si quieres empezar y fijarlos después. No he archivado ninguna cuenta.":"Esas cuentas ya existen. Consulta Cuentas y deudas para revisarlas."});
+}
+/** Account creation, and deterministic corrections to a pending account batch,
+ * must never be downgraded to a transaction classification by a model. */
+export function preferLocalAccountResult(input:string,fallback:AgentResult,pending:AgentAction[]){
+ if(isAccountCreationIntent(input)&&fallback.actions.length>0&&fallback.actions.every(a=>a.op==="create_account"))return true;
+ if(isAccountCreationIntent(input)&&fallback.question.startsWith("Esas cuentas ya existen"))return true;
+ return pending.length>0&&pending.every(a=>a.op==="create_account")&&fallback.actions.length>0&&fallback.actions.every(a=>a.op==="create_account");
+}
+export function guardAccountResult(input:string,fallback:AgentResult,result:AgentResult,pending:AgentAction[]):AgentResult{
+ if(preferLocalAccountResult(input,fallback,pending))return fallback;
+ if(isAccountCreationIntent(input)){
+  if(result.actions.length&&result.actions.every(a=>a.op==="create_account"))return result;
+  return fallback;
  }
- if(!actions.length){
-  const one=input.match(/(?:crea(?:r)?|añade|anade|configura)\s+(?:una?\s+)?(?:cuenta|tarjeta)\s+(?:llamada\s+)?([^,;.\n]+?)(?:\s+con\s+saldo.*|\s+de\s+\d.*|$)/i);
-  if(one)actions=[{op:"create_account",name:one[1]!.trim(),kind:/tarjeta/i.test(input)?"credit":/ahorro/i.test(input)?"savings":"checking",amount:null,institution:"",destination:"",billingDay:null}];
- }
- if(!actions.length)return emptyResult({question:"Dime los nombres de las cuentas entre comillas y sus saldos iniciales, o conecta la IA local para interpretar instrucciones más libres."});
- // Existing accounts are not duplicated by this convenience parser.
- actions=actions.filter(a=>a.op!=="create_account"||!state.accounts.some(r=>norm(r.name)===norm(a.name)));
- return emptyResult({actions,question:actions.length?"He preparado las cuentas. Introduce el saldo anterior al primer movimiento que vayas a importar. Si empiezas desde cero, confirma 0. No he archivado ninguna cuenta.":"Esas cuentas ya existen. Consulta Cuentas y deudas para revisarlas."});
+ if(pending.length&&pending.every(a=>a.op==="create_account")&&result.actions.some(a=>a.op==="record"||a.op==="edit_movement"))
+  return emptyResult({question:"Tienes cuentas sin confirmar. Termina o cancela esa propuesta antes de registrar movimientos."});
+ return result;
 }
 export function localAgent(input:string,state:AgentContext,pending:AgentAction[]=[],today=localDate()):AgentResult{
  const n=norm(input);

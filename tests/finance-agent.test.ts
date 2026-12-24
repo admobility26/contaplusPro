@@ -1,6 +1,6 @@
 import {describe,expect,test} from "bun:test";
 import {defaultAccounts,defaultCategories,defaultSettings} from "../src/lib/defaults";
-import {agentResultSchema,agentSnapshot,answerAgentQuery,applyAgentActions,emptyResult,localAgent,makeAgentContext,resolveAgentActions,type AgentAction,type AgentContext} from "../src/lib/finance-agent";
+import {agentResultSchema,agentSnapshot,answerAgentQuery,applyAgentActions,emptyResult,localAgent,guardAccountResult,preferLocalAccountResult,makeAgentContext,resolveAgentActions,type AgentAction,type AgentContext} from "../src/lib/finance-agent";
 import {balanceAt} from "../src/lib/household";
 import {reverseTransactionRecord} from "../src/lib/transaction-history";
 const today="2026-12-24";
@@ -22,6 +22,39 @@ describe("asistente ejecutor de instrucciones",()=>{
   const next=commit(s,zero.actions);
   expect(next.accounts).toHaveLength(5);expect(s.accounts).toHaveLength(1);
   expect(next.transactions).toHaveLength(0);
+ });
+ test("instrucción numerada de la captura: solo crea cuentas",()=>{
+  const text="quiero crear varias cuentas y luego vamos poniendo los saldos y gastos. 1: gastos gastos familiares , 2: nomina mis gastos";
+  const s=fresh(),r=localAgent(text,s,[],today);
+  expect(r.actions).toEqual([account("Gastos",null),account("Nómina",null)]);
+  expect(preferLocalAccountResult(text,r,[])).toBe(true);
+  const next=commit(s,localAgent("pon todos los saldos a cero",s,r.actions,today).actions);
+  expect(next.transactions).toEqual([]);expect(next.accounts.map(a=>a.name)).toContain("Nómina");
+ });
+ test("instrucción de cuatro cuentas con descripciones y saldos a cero",()=>{
+  const text="Crea cuatro cuentas: Gastos, para gastos familiares; Nómina, para cobrar mi sueldo y mis gastos personales; Laboral, para gastos profesionales; y Fondo de inversión, como cuenta de ahorro. De momento, todas con saldo inicial de cero euros.";
+  const s=fresh(),r=localAgent(text,s,[],today);
+  expect(r.actions).toEqual([account("Gastos",0),account("Nómina",0),account("Laboral",0),account("Fondo de inversión",0,"savings")]);
+  expect(commit(s,r.actions).transactions).toHaveLength(0);
+ });
+ test("lista sencilla sin comillas y nombres propios explícitos",()=>{
+  const s=fresh(),r=localAgent("Crea tres cuentas: Gastos, Nómina y Laboral",s,[],today);
+  expect(r.actions).toEqual([account("Gastos",null),account("Nómina",null),account("Laboral",null)]);
+  const one=localAgent("Crea una cuenta llamada Viajes con saldo inicial de 1.500,50 euros",s,[],today);
+  expect(one.actions).toEqual([account("Viajes",1500.50)]);
+ });
+ test("una equivocación del modelo no transforma una orden de alta en ingreso",()=>{
+  const s=fresh(),input="Quiero crear varias cuentas pero todavía no sé cuáles";
+  const fallback=localAgent(input,s,[],today);
+  const misclassified=emptyResult({actions:[record({kind:"income",name:input})]});
+  expect(guardAccountResult(input,fallback,misclassified,[]).actions).toEqual([]);
+  const ordinary="He gastado 25 euros en Eroski";
+  expect(guardAccountResult(ordinary,emptyResult(),emptyResult({actions:[record()]}),[]).actions).toHaveLength(1);
+ });
+ test("no permite convertir una aclaración de saldos en un movimiento",()=>{
+  const s=fresh(),pending=[account("Gastos",null)],input="pon todos los saldos a cero";
+  const fallback=localAgent(input,s,pending,today);
+  expect(guardAccountResult(input,fallback,emptyResult({actions:[record()]}),pending).actions).toEqual([account("Gastos",0)]);
  });
  test("crea cuentas y registra en ellas en el mismo lote; el original no se modifica",()=>{
   const s=fresh();

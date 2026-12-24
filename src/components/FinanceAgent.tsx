@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, CheckCircle2, ChevronDown, Mic, Send, Settings2, Upload, Wallet, FileSearch, CalendarDays, Trash2 } from "lucide-react";
-import { accountKinds, accountKindLabels, actionSummary, actionTitle, agentResultSchema, agentSnapshot, answerAgentQuery, applyAgentActions, emptyResult, findMovement, localAgent, makeAgentContext, resolveAgentActions, type AgentAction, type AgentConfig, type AgentContext, type AgentResult, type AgentRoute, type AgentPrefill } from "../lib/finance-agent";
+import { accountKinds, accountKindLabels, actionSummary, actionTitle, agentResultSchema, agentSnapshot, answerAgentQuery, applyAgentActions, emptyResult, findMovement, localAgent, makeAgentContext, resolveAgentActions, preferLocalAccountResult, guardAccountResult, type AgentAction, type AgentConfig, type AgentContext, type AgentResult, type AgentRoute, type AgentPrefill } from "../lib/finance-agent";
 import type { DownloadState } from "../lib/local-ai";
 import { executeAssistantActions, clearAssistantHistory, saveAssistantConfig, saveAssistantTurn } from "../lib/db";
 import { localDate } from "../lib/household";
@@ -134,13 +134,15 @@ export function FinanceAgent(props:Props){
    let result:AgentResult;let origin="";
    const fallback=localAgent(input,state,oldPending);
    // Exact account setup and known clarifications work even before the model is installed.
-   if(config.provider!=="rules"&&config.model&&window.contaPlusLocalAI?.plan){
+   if(preferLocalAccountResult(input,fallback,oldPending)){result=fallback;origin="Instrucción de cuentas interpretada directamente · no se ha registrado ningún movimiento.";}
+   else if(config.provider!=="rules"&&config.model&&window.contaPlusLocalAI?.plan){
     try{
      const raw=await window.contaPlusLocalAI.plan({provider:config.provider,model:config.model,message:input,context:makeAgentContext(state,input,history,oldPending,month)});
-     result=agentResultSchema.parse(raw);
+     result=guardAccountResult(input,fallback,agentResultSchema.parse(raw),oldPending);
      origin="Propuesta del modelo local. Revisa cada dato.";
     }catch{result=fallback;origin="No se pudo obtener una propuesta de la IA local; se han utilizado reglas. Para instrucciones complejas, comprueba el motor.";}
    } else {result=fallback;origin="Interpretado por reglas locales.";}
+   result=guardAccountResult(input,fallback,result,oldPending);
    if(!live.current)return;
    if(result.actions.length){
     const actions=resolveAgentActions(result.actions,state,localDate(),input);
@@ -170,7 +172,7 @@ export function FinanceAgent(props:Props){
  function cancel(){setPending([]);setSource("");setExplanation("");setStatus("Propuesta cancelada. No se han modificado tus datos.");}
  const examples=["Crea las cuentas \"Gastos\", \"Nómina\" y \"Laboral\"","He gastado 85 € en Eroski con Gastos","Presupuesta 350 € al mes para alimentación","¿Cuánto puedo gastar este mes?"];
  return <section className="panel agent-panel">
-  <div className="agent-panel-title"><div className="agent-avatar"><Bot size={24}/></div><div><h2>Tu asistente financiero</h2><p>Escribe qué quieres hacer. Yo preparo los cambios; tú decides qué guardar.</p></div></div>
+  <div className="agent-panel-title"><div className="agent-avatar"><Bot size={24}/></div><div><h2>Tu asistente financiero</h2><p>Único chat para crear cuentas, registrar gastos, corregir movimientos y consultar tu presupuesto. Revisa y confirma antes de guardar.</p></div></div>
   <AISetup config={config} state={state} onConfig={changeConfig} disabled={busy||!!pending.length}/>
 
   {history.length>0&&<div className="agent-history-head"><button className="secondary-action" disabled={busy} onClick={()=>setShowHistory(v=>!v)}>{showHistory?"Mostrar solo el último":"Ver conversación ("+history.length+")"}</button><button className="secondary-action" disabled={busy||!!pending.length} onClick={async()=>{if(!window.confirm("¿Borrar la conversación guardada? No se borrarán cuentas ni movimientos."))return;try{await clearAssistantHistory();await refresh();}catch(e){setStatus(err(e));}}}>Limpiar conversación</button></div>}
@@ -181,14 +183,14 @@ export function FinanceAgent(props:Props){
   {route&&<button className="secondary-action agent-route" onClick={()=>go(route,prefill)}>{routes[route]}</button>}
   {pending.length>0&&<div className="agent-proposal">
    <div className="panel-head"><div><h2>Revisión de instrucciones ({pending.length})</h2><p>No se ha guardado ningún cambio.</p></div><button className="secondary-action" disabled={busy} onClick={cancel}>Cancelar lote</button></div>
-   {pending.some(a=>a.op==="create_account"&&a.amount===null)&&<div className="agent-balance-note"><p><b>Saldo inicial:</b> introduce el saldo justo antes del primer movimiento que vayas a contabilizar. Si importas histórico, usar el saldo actual duplicaría importes.</p><button className="secondary-action" disabled={busy} onClick={()=>setPending(p=>p.map(a=>a.op==="create_account"&&a.amount===null?{...a,amount:0}:a))}>Poner saldos pendientes a 0 €</button></div>}
+   {pending.some(a=>a.op==="create_account"&&a.amount===null)&&<div className="agent-balance-note"><p><b>Saldo inicial:</b> introduce el saldo justo antes del primer movimiento que vayas a contabilizar. Si importas histórico, usar el saldo actual duplicaría importes.</p><button className="secondary-action" disabled={busy} onClick={()=>setPending(p=>p.map(a=>a.op==="create_account"&&a.amount===null?{...a,amount:0}:a))}>Poner saldos pendientes a 0 € (los ajustarás después)</button></div>}
    <div className="agent-action-list">{pending.map((a,i)=><ActionEditor key={i+"-"+a.op} action={a} index={i} state={state} all={pending} disabled={busy} onChange={next=>setPending(p=>p.map((x,j)=>i===j?next:x))} onRemove={()=>{if(pending.length===1)cancel();else setPending(p=>p.filter((_,j)=>i!==j));}}/>)}</div>
    {preview?.error?<p role="status" className="notice">{preview.error}</p>:<div className="agent-ready"><CheckCircle2 size={18}/> Datos válidos. Se guardarán todas las instrucciones juntas.</div>}
    <button className="primary" disabled={busy||!!preview?.error} onClick={()=>void confirm()}><CheckCircle2 size={18}/> {busy?"Trabajando…":"Confirmar y guardar "+pending.length+(pending.length===1?" instrucción":" instrucciones")}</button>
   </div>}
   <form className="chat-input agent-composer" onSubmit={e=>{e.preventDefault();void analyze();}}>
-   <label htmlFor="agent-input">{pending.length?"Corrige la propuesta con tus palabras":"Dime qué necesitas"}</label>
-   <textarea id="agent-input" value={message} maxLength={2000} onChange={e=>setMessage(e.target.value)} disabled={busy} rows={3} placeholder={pending.length?"Por ejemplo: pon todos los saldos iniciales a cero":"Crea mis cuentas, registra un gasto, configura el presupuesto…"}/>
+   <label htmlFor="agent-input">{pending.length?"Corrige la propuesta con tus palabras":"Escribe aquí tus instrucciones"}</label>
+   <textarea id="agent-input" value={message} maxLength={2000} onChange={e=>setMessage(e.target.value)} disabled={busy} rows={3} placeholder={pending.length?"Por ejemplo: pon todos los saldos iniciales a cero":"Crea varias cuentas: Gastos, Nómina y Laboral. También puedes registrar o corregir gastos y configurar el presupuesto…"}/>
    <div className="agent-composer-actions"><div className="agent-button-strip"><button type="button" className="secondary-action" disabled={busy||!!pending.length} onClick={onTicket}><Upload size={17}/> Ticket</button><button type="button" className="secondary-action" disabled={busy||!!pending.length} onClick={()=>go("import")}><FileSearch size={17}/> Extracto</button><button type="button" className="secondary-action" disabled={busy||!!pending.length} onClick={()=>{document.getElementById("agent-input")?.focus();setStatus("Usa el Dictado de macOS desde el teclado. ContaPlus no solicita acceso al micrófono.");}}><Mic size={17}/> Dictado</button></div><button type="submit" className="primary" disabled={busy||!message.trim()}><Send size={17}/> {busy?"Interpretando…":pending.length?"Ajustar propuesta":"Enviar"}</button></div>
   </form>
   {!history.length&&!source&&<div className="agent-welcome"><b>Prueba con una instrucción:</b><div className="example-chips">{examples.map(text=><button type="button" key={text} disabled={busy} onClick={()=>void analyze(text)}>{text}</button>)}</div></div>}
