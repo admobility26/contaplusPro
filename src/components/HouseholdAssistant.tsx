@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import type {AgentPrefill} from "../lib/finance-agent";
+import { FinanceAgent } from "./FinanceAgent";
 import { parseBatch, receiptDraft, spendingOverview, simulatePurchase, applyHabitualAccount } from "../lib/assistant-practical";
 import { learnedCategory } from "../lib/classification";
 import { SpendingCard, PaymentCalendar, PurchaseSimulator, BatchEditor } from "./PracticalTools";
@@ -137,9 +139,10 @@ type LocalSpeechConstructor = {
   available?: (o: { langs: string[]; processLocally: boolean }) => Promise<string>;
 };
 export function AssistantPage(
-  props: Props & { go: (page: "budget" | "reconcile" | "import" | "accounts") => void; editMovement: (id:string)=>void; openReview:()=>void },
+  props: Props & { go: (page: "budget" | "reconcile" | "import" | "accounts" | "transactions",prefill?:AgentPrefill) => void; editMovement: (id:string)=>void; openReview:()=>void },
 ) {
   const { accounts, categories, transactions, settings, month, refresh, go, editMovement,openReview } = props;
+  const [quickVisible,setQuickVisible]=useState(false);
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState<DraftEntry | null>(null);
   const [batch,setBatch]=useState<{raw:string;draft:DraftEntry}[]>([]);
@@ -151,9 +154,10 @@ export function AssistantPage(
   const [answer, setAnswer] = useState("");
   const [history, setHistory] = useState<{ input: string; reply: string; transactionId?:string }[]>([]);
   const [busy, setBusy] = useState(false);
-  const [engine, setEngine] = useState<"rules" | AIProvider>("rules");
-  const [models, setModels] = useState<string[]>([]);
-  const [model, setModel] = useState("");
+  const [engine, setEngine] = useState<"rules" | AIProvider>(settings.assistant?.provider||"rules");
+  const [models, setModels] = useState<string[]>(settings.assistant?.model?[settings.assistant.model]:[]);
+  const [model, setModel] = useState(settings.assistant?.model||"");
+  useEffect(()=>{setEngine(settings.assistant?.provider||"rules");setModels(settings.assistant?.model?[settings.assistant.model]:[]);setModel(settings.assistant?.model||"");},[settings.assistant?.provider,settings.assistant?.model]);
   const [aiStatus, setAIStatus] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
   const [aiBusy, setAIBusy] = useState(false);
@@ -465,20 +469,9 @@ export function AssistantPage(
   }
   return (
     <div className="household">
-      <section className="home-intro">
-        <div>
-          <h2>¿Qué movimiento quieres registrar?</h2>
-          <p>
-            Escribe un gasto, ingreso, transferencia o pago futuro. Confirma la propuesta antes de
-            guardarla.
-          </p>
-        </div>
-        <div className="home-bot">
-          <Bot size={32} />
-        </div>
-      </section>
-      <SpendingCard accounts={accounts} categories={categories} transactions={transactions} settings={settings} onBudget={()=>go("budget")} onReview={openReview}/>
-      <section className="panel home-chat">
+      <FinanceAgent {...props} onTicket={()=>{setQuickVisible(true);setTimeout(()=>document.getElementById("quick-register")?.scrollIntoView({behavior:"smooth",block:"start"}),60);}}/>
+      <section className="panel quick-register-toggle" id="quick-register"><div><b>Registro rápido y lectura de tickets</b><p>Introduce gastos individuales o fotografías sin conversar con la IA.</p></div><button className="secondary-action" onClick={()=>setQuickVisible(v=>!v)}>{quickVisible?"Ocultar":"Abrir registro rápido"}</button></section>
+      {quickVisible&&<section className="panel home-chat">
         {history.length > 0 && (
           <div className="conversation" aria-live="polite">
             {history.map((h, i) => (
@@ -712,7 +705,8 @@ export function AssistantPage(
             {answer}
           </p>
         )}
-      </section>
+      </section>}
+      <SpendingCard accounts={accounts} categories={categories} transactions={transactions} settings={settings} onBudget={()=>go("budget")} onReview={openReview}/>
       <PaymentCalendar report={currentOverview.report} accounts={accounts} compact onBudget={()=>go("budget")}/>
       <div className="home-shortcuts">
         {(
@@ -1174,15 +1168,17 @@ export function ReconcilePage({
   settings,
   month,
   refresh,
-}: Props) {
-  const first = accounts.find((a) => a.active);
+  prefill,
+}: Props & {prefill?:AgentPrefill|undefined}) {
+  const first = accounts.find(a=>a.active&&a.id===prefill?.accountId)||accounts.find((a) => a.active);
+  const statementMonth=prefill?.month&&/^\d{4}-\d{2}$/.test(prefill.month)?prefill.month:month;
   const [accountId, setAccountId] = useState(first?.id || "");
-  const [from, setFrom] = useState(month + "-01");
+  const [from, setFrom] = useState(statementMonth + "-01");
   const [to, setTo] = useState(localDate());
   const [opening, setOpening] = useState(
-    first ? String(balanceAt(first, transactions, dayBefore(month + "-01"))) : "",
+    first ? String(balanceAt(first, transactions, dayBefore(statementMonth + "-01"))) : "",
   );
-  const [closing, setClosing] = useState("");
+  const [closing, setClosing] = useState(prefill?.accountId===first?.id&&prefill?.closing!==undefined?String(prefill.closing):"");
   const [rows, setRows] = useState<ImportCandidate[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1209,6 +1205,7 @@ export function ReconcilePage({
   };
   const changeAccount = (id: string) => {
     setAccountId(id);
+    setClosing("");
     setRows([]);
     setFile(null);
     resetReview();

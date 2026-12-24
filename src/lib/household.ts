@@ -127,7 +127,7 @@ export function parseEntry(
   let type: DraftEntry["type"] =
     /\b(?:traspaso|traspasado|transferido|transferencia interna|transferencia entre)\b/.test(norm)
       ? "transfer"
-      : /\b(?:cobrado|cobro|nomina|ingreso|ingresado|recibido|reembolso|devolucion|abono)\b/.test(
+      : /\b(?:cobrado|cobro|ingreso|ingresado|recibido|reembolso|devolucion|abono)\b/.test(
             norm,
           )
         ? "income"
@@ -137,7 +137,7 @@ export function parseEntry(
             plan ||
             value < 0
           ? "expense"
-          : "";
+          : /\bnomina\b/.test(norm) ? "income" : "";
   const choices = accounts
     .filter(
       (a) =>

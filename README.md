@@ -17,7 +17,7 @@ Asistente conversacional local por reglas, previsión doméstica a 12 meses con 
 
 ## Edición de escritorio macOS
 
-La edición 0.5.0 para Apple Silicon utiliza Electron con todos los recursos locales y permite elegir Ollama o LM Studio para clasificar movimientos de forma opcional. Incluye registro de varios gastos, OCR de fotos de tickets, aprendizaje de categorías, calendario, estimación de margen libre, simulador y deshacer. Todos los movimientos guardados son editables desde el histórico o desde la confirmación del asistente. Consulta [instalación y compilación](docs/desktop-mac.md).
+La edición 0.6.0 para Apple Silicon convierte el chat principal en un asistente de instrucciones: crea/renombra/archiva cuentas, registra y corrige movimientos, propone categorías, configura presupuestos y programa cuotas con revisión editable y guardado atómico. La IA local opcional utiliza Ollama (Qwen3 8B recomendado, 4B alternativo; descarga guiada) o LM Studio. Las consultas y las cifras las calcula el motor determinista. Conserva el registro rápido, OCR local, conciliación, aprendizaje de categorías, calendario, simulador y deshacer los cambios de movimientos. Consulta [instalación y compilación](docs/desktop-mac.md).
 
 ## Desarrollo (ordenador)
 

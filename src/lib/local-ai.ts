@@ -3,7 +3,13 @@ import type { DraftEntry } from "./household";
 
 export type AIProvider = "ollama" | "lmstudio";
 export type AISuggestion = { type: TxType | ""; categoryId: string };
+export type DownloadState = {state:"idle"|"running"|"done"|"error"|"cancelled";model:string;status:string;completed:number;total:number};
 export type LocalAI = {
+  plan: (input:{provider:AIProvider;model:string;message:string;context:unknown})=>Promise<unknown>;
+  setup: (action:"download-ollama"|"download-lmstudio"|"open-ollama")=>Promise<void>;
+  pull: (model:"qwen3:8b"|"qwen3:4b")=>Promise<DownloadState>;
+  downloadStatus:()=>Promise<DownloadState>;
+  cancelPull:()=>Promise<DownloadState>;
   listModels: (provider: AIProvider) => Promise<string[]>;
   interpret: (input: {
     provider: AIProvider;

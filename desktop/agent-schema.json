@@ -1,0 +1,441 @@
+{
+  "type": "object",
+  "properties": {
+    "actions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "create_account"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "checking",
+                  "savings",
+                  "credit",
+                  "mortgage",
+                  "loan",
+                  "cash",
+                  "paypal"
+                ]
+              },
+              "amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "institution": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "destination": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "billingDay": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "kind",
+              "amount",
+              "institution",
+              "destination",
+              "billingDay"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "rename_account"
+              },
+              "account": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "op",
+              "account",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "set_opening_balance"
+              },
+              "account": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "op",
+              "account",
+              "amount"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "archive_account"
+              },
+              "account": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "op",
+              "account"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "create_category"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "expense",
+                  "income",
+                  "transfer"
+                ]
+              },
+              "essential": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "kind",
+              "essential"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "record"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "expense",
+                  "income",
+                  "transfer",
+                  ""
+                ]
+              },
+              "amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "date": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "account": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "destination": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "category": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "kind",
+              "amount",
+              "date",
+              "account",
+              "destination",
+              "category",
+              "notes"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "edit_movement"
+              },
+              "reference": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "expense",
+                  "income",
+                  "transfer",
+                  ""
+                ]
+              },
+              "amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "date": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "account": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "destination": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "category": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "op",
+              "reference",
+              "name",
+              "kind",
+              "amount",
+              "date",
+              "account",
+              "destination",
+              "category",
+              "notes"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "budget"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "income",
+                  "savings",
+                  "category"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "op",
+              "kind",
+              "category",
+              "amount"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "const": "plan"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "date": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "account": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "category": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "count": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "interval": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "recurring": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "amount",
+              "date",
+              "account",
+              "category",
+              "count",
+              "interval",
+              "recurring"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "query": {
+      "type": "string",
+      "enum": [
+        "none",
+        "balances",
+        "month",
+        "annual",
+        "savings",
+        "spending",
+        "recurring",
+        "upcoming",
+        "simulate",
+        "reconcile",
+        "import",
+        "review",
+        "accounts",
+        "help",
+        "search"
+      ]
+    },
+    "account": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "period": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "amount": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "count": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "question": {
+      "type": "string",
+      "maxLength": 500
+    }
+  },
+  "required": [
+    "actions",
+    "query",
+    "account",
+    "category",
+    "period",
+    "amount",
+    "count",
+    "question"
+  ],
+  "additionalProperties": false
+}

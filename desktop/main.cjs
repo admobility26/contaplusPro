@@ -1,5 +1,5 @@
 "use strict";
-const { app, BrowserWindow, Menu, protocol, session, powerMonitor, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu, protocol, session, powerMonitor, ipcMain, shell } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
@@ -51,6 +51,19 @@ function checkSender(event) {
 }
 ipcMain.handle("local-ai:list", (event, provider) => {checkSender(event); return localAI.listModels(provider);});
 ipcMain.handle("local-ai:interpret", (event, input) => {checkSender(event); return localAI.interpret(input);});
+ipcMain.handle("local-ai:plan", (event, input) => {checkSender(event); return localAI.plan(input);});
+ipcMain.handle("local-ai:pull", (event, model) => {checkSender(event); return localAI.startPull(model);});
+ipcMain.handle("local-ai:pull-status", event => {checkSender(event); return localAI.downloadStatus();});
+ipcMain.handle("local-ai:cancel-pull", event => {checkSender(event); return localAI.cancelPull();});
+ipcMain.handle("local-ai:setup", async (event, action) => {
+  checkSender(event);
+  if(action==="download-ollama")return shell.openExternal("https://ollama.com/download/mac");
+  if(action==="download-lmstudio")return shell.openExternal("https://lmstudio.ai/download");
+  if(action==="open-ollama" && process.platform==="darwin"){
+    return new Promise((resolve,reject)=>require("node:child_process").execFile("/usr/bin/open",["-a","Ollama"],{timeout:10000},err=>err?reject(new Error("Ollama no está instalado. Instálalo desde su web oficial.")):resolve()));
+  }
+  throw new Error("Acción de configuración no admitida.");
+});
 function showWindow(){
   if(window && !window.isDestroyed()){window.show();window.focus();return;}
   window = new BrowserWindow({

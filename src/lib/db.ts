@@ -5,6 +5,7 @@ import { balanceAt, dayBefore, cents } from "./household";
 import { applyTransactionEntry } from "./transaction-entry";
 import { isLikelyDuplicate } from "./finance";
 import { createTransactionRecord, reverseTransactionRecord, bulkCategoryChange } from "./transaction-history";
+import { applyAgentActions, agentSnapshot, type AgentAction, type AgentConfig, type AgentTurn } from "./finance-agent";
 
 /** This application never opens, modifies or deletes the old app's IndexedDB. */
 export function getInitialData(): BackupData {
@@ -156,7 +157,7 @@ export async function setQuickAccountPreference(id:string) {
   });
 }
 export async function saveSettings(settings: AppSettings) {
-  await updateVaultData((data) => { data.settings = {...settings,...(data.settings.transactionHistory ? {transactionHistory:data.settings.transactionHistory}: {})}; });
+  await updateVaultData((data) => { data.settings = {...settings,...(data.settings.transactionHistory ? {transactionHistory:data.settings.transactionHistory}: {}), ...(data.settings.assistant ? {assistant:data.settings.assistant}: {})}; });
 }
 
 
@@ -238,4 +239,30 @@ export async function undoReconciliation(id:string) {
     }
     data.settings.reconciliationHistory=history.slice(1);
   });
+}
+
+/** Single encrypted commit: no partial writes if any proposed instruction fails. */
+export async function executeAssistantActions(actions:AgentAction[],snapshot:string,input:string) {
+  let summaries:string[]=[];
+  await updateVaultData(data=>{
+    if(agentSnapshot(data)!==snapshot)throw new Error("Los datos han cambiado desde la propuesta. Vuelve a interpretarla antes de guardar.");
+    const {next,summaries:result}=applyAgentActions(data,actions);
+    summaries=result;
+    data.accounts=next.accounts;data.categories=next.categories;data.transactions=next.transactions;data.settings=next.settings;
+    const assistant=data.settings.assistant??{provider:"rules" as const,model:""};
+    data.settings.assistant={...assistant,history:[...(assistant.history||[]),{input:input.slice(0,2000),reply:("Guardado:\n"+result.join("\n")).slice(0,4000)}].slice(-12)};
+  });
+  return summaries;
+}
+export async function saveAssistantConfig(config:AgentConfig) {
+  await updateVaultData(data=>{data.settings.assistant={...data.settings.assistant,...config};});
+}
+export async function saveAssistantTurn(turn:AgentTurn) {
+  await updateVaultData(data=>{
+    const a=data.settings.assistant??{provider:"rules" as const,model:""};
+    data.settings.assistant={...a,history:[...(a.history||[]),{input:turn.input.slice(0,2000),reply:turn.reply.slice(0,4000)}].slice(-12)};
+  });
+}
+export async function clearAssistantHistory() {
+  await updateVaultData(data=>{if(data.settings.assistant)data.settings.assistant.history=[];});
 }

@@ -88,6 +88,8 @@ export interface AppSettings {
   household?: HouseholdBudget;
   reconciliationHistory?: ReconciliationRecord[];
   transactionHistory?: TransactionEditRecord[];
+  /** Optional, encrypted assistant preferences and recent dialogue. */
+  assistant?: { provider: "rules" | "ollama" | "lmstudio"; model: string; history?: { input:string; reply:string }[]; } ;
 }
 
 export interface BackupData {

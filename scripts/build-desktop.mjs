@@ -13,8 +13,8 @@ const stage=path.join(root,"desktop-build/stage");
 await rm(stage,{recursive:true,force:true});
 await mkdir(stage,{recursive:true});
 await cp(path.join(root,"desktop-build/renderer"),path.join(stage,"renderer"),{recursive:true});
-for (const file of ["main.cjs","preload.cjs","local-ai.cjs"]) await cp(path.join(root,"desktop",file),path.join(stage,file));
+for (const file of ["main.cjs","preload.cjs","local-ai.cjs","agent-schema.json"]) await cp(path.join(root,"desktop",file),path.join(stage,file));
 await writeFile(path.join(stage,"package.json"),JSON.stringify({
-  name:"contaplus-pro-desktop",productName:"ContaPlus Pro",version:"0.5.0",description:"Asistente financiero doméstico local",main:"main.cjs",private:true
+  name:"contaplus-pro-desktop",productName:"ContaPlus Pro",version:"0.6.0",description:"Asistente financiero doméstico local",main:"main.cjs",private:true
 },null,2));
 console.log("Aplicación de escritorio preparada en desktop-build/stage");

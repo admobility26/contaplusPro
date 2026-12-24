@@ -72,6 +72,7 @@ import { ocrPdf } from "../lib/ocr";
 import { createVault, exportEncryptedBackup, lockVault, restoreEncryptedBackup, unlockVault, vaultExists } from "../lib/secure-vault";
 
 import { AssistantPage, BudgetPage, ReconcilePage } from "./HouseholdAssistant";
+import type {AgentPrefill} from "../lib/finance-agent";
 import { editSource } from "../lib/transaction-entry";
 import { validDate, money } from "../lib/household";
 
@@ -144,6 +145,7 @@ function runningAccountBalances(account: Account | undefined, transactions: Tran
 
 function App({ onLock }: { onLock: () => void }) {
   const [view, setView] = useState<View>("assistant");
+  const [agentPrefill,setAgentPrefill]=useState<AgentPrefill|undefined>();
   const [editRequest, setEditRequest] = useState<string | null>(null);
   const [reviewRequest,setReviewRequest]=useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -197,7 +199,7 @@ function App({ onLock }: { onLock: () => void }) {
               key={id}
               className={view === id ? "active" : ""}
               onClick={() => {
-                setEditRequest(null);setReviewRequest(false);
+                setEditRequest(null);setReviewRequest(false);setAgentPrefill(undefined);
                 setView(id);
                 setSidebar(false);
               }}
@@ -232,9 +234,9 @@ function App({ onLock }: { onLock: () => void }) {
           <button type="button" className="icon-btn" title="Bloquear caja cifrada" aria-label="Bloquear caja cifrada" onClick={() => { lockVault(); onLock(); }}><LockKeyhole size={20} /></button>
         </header>
         <div className="content">
-          {view === "assistant" && <AssistantPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} go={setView} editMovement={(id) => { setEditRequest(id); setView("transactions"); }} openReview={()=>{setReviewRequest(true);setView("transactions");}} />}
+          {view === "assistant" && <AssistantPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} go={(page,prefill)=>{setAgentPrefill(prefill);setView(page);}} editMovement={(id) => { setEditRequest(id); setView("transactions"); }} openReview={()=>{setReviewRequest(true);setView("transactions");}} />}
           {view === "budget" && <BudgetPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} />}
-          {view === "reconcile" && <ReconcilePage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} />}
+          {view === "reconcile" && <ReconcilePage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} prefill={agentPrefill} />}
 
           {view === "dashboard" && (
             <Dashboard
@@ -258,6 +260,7 @@ function App({ onLock }: { onLock: () => void }) {
           )}
           {view === "import" && (
             <ImportPage
+              prefill={agentPrefill}
               accounts={accounts}
               categories={categories}
               transactions={transactions}
@@ -1251,6 +1254,7 @@ function TransactionModal({
 }
 
 function ImportPage({
+  prefill,
   accounts,
   categories,
   transactions,
@@ -1260,8 +1264,9 @@ function ImportPage({
   categories: Category[];
   transactions: Transaction[];
   refresh: () => Promise<void>;
+  prefill?:AgentPrefill|undefined;
 }) {
-  const [accountId, setAccountId] = useState(accounts[0]?.id || "");
+  const [accountId, setAccountId] = useState(accounts.find(a=>a.active&&a.id===prefill?.accountId)?.id||accounts.find(a=>a.active)?.id||"");
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [fileName, setFileName] = useState("");
   const [status, setStatus] = useState("");
