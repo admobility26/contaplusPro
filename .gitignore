@@ -43,3 +43,9 @@ finanzas-seguras-*.json
 
 public/pdfjs/
 desktop-build/
+
+# Rust build products
+rust-core/target/
+src-tauri/target/
+src-tauri/gen/
+rust-build/

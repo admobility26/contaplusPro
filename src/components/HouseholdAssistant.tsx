@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import type {AgentPrefill} from "../lib/finance-agent";
+import {isRustDesktop} from "../lib/rust-bridge";
 import { FinanceAgent } from "./FinanceAgent";
 import { parseBatch, receiptDraft, spendingOverview, simulatePurchase, applyHabitualAccount } from "../lib/assistant-practical";
 import { learnedCategory } from "../lib/classification";
@@ -281,7 +282,7 @@ export function AssistantPage(
     setRepeat("1");
   }
   async function dictate() {
-    if (window.location.protocol === "contaplus:") {
+    if (window.location.protocol === "contaplus:" || isRustDesktop()) {
       document.getElementById("entry-message")?.focus();
       setAnswer("Puedes dictar con la función Dictado de macOS desde el teclado. Configúrala en Ajustes del Sistema → Teclado → Dictado. ContaPlus no accede al micrófono directamente.");
       return;

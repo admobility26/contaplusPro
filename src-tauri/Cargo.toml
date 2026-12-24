@@ -1,0 +1,24 @@
+[package]
+name = "contaplus-pro-rust"
+version = "0.7.0"
+description = "ContaPlus Pro Rust Edition: asistente financiero privado"
+authors = ["ADMobility26"]
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+contaplus-core = { path = "../rust-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+codegen-units = 4

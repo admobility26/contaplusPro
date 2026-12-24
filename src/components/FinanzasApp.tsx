@@ -69,10 +69,11 @@ import {
 } from "../lib/finance";
 import { extractPdfText, parseBankTextDetailed, parseCsv } from "../lib/parser";
 import { ocrPdf } from "../lib/ocr";
-import { createVault, exportEncryptedBackup, lockVault, restoreEncryptedBackup, unlockVault, vaultExists } from "../lib/secure-vault";
+import { createVault, exportEncryptedBackup, lockVault, restoreEncryptedBackup, unlockVault, vaultExists, saveNativeBackup } from "../lib/secure-vault";
 
 import { AssistantPage, BudgetPage, ReconcilePage } from "./HouseholdAssistant";
 import type {AgentPrefill} from "../lib/finance-agent";
+import {isRustDesktop} from "../lib/rust-bridge";
 import { editSource } from "../lib/transaction-entry";
 import { validDate, money } from "../lib/household";
 
@@ -187,7 +188,7 @@ function App({ onLock }: { onLock: () => void }) {
           <div className="brand-mark">CP</div>
           <div>
             <strong>ContaPlus Pro</strong>
-            <span>Privado · en tu dispositivo</span>
+            <span>{isRustDesktop()?"Rust Edition · local":"Privado · en tu dispositivo"}</span>
           </div>
           <button className="icon-btn mobile-only" onClick={() => setSidebar(false)}>
             <X size={20} />
@@ -2487,8 +2488,13 @@ function SettingsPage({
   const [msg, setMsg] = useState("");
   const [restorePassword, setRestorePassword] = useState("");
   const downloadBackup = async () => {
-    const encrypted = await exportEncryptedBackup();
-    downloadBlob(encrypted, `finanzas-seguras-${today()}.json`, "application/json");
+    try{
+      if(isRustDesktop()){
+        const saved=await saveNativeBackup();setMsg(saved?"Copia cifrada guardada.":"Guardado cancelado.");return;
+      }
+      const encrypted = await exportEncryptedBackup();
+      downloadBlob(encrypted, `finanzas-seguras-${today()}.json`, "application/json");
+    }catch(error){setMsg(error instanceof Error?error.message:"No se pudo guardar la copia.");}
   };
   const loadLegacy = async (file: File) => {
     if (!confirm("Esta copia antigua no está cifrada y sustituirá todos los datos actuales. ¿Continuar?")) return;
@@ -2663,6 +2669,19 @@ export default function FinanceSecureApp() {
     return () => { current = false; };
   }, []);
 
+  useEffect(()=>{
+    if(screen!=="ready"||!isRustDesktop())return;
+    const timeout=15*60*1000;
+    let last=Date.now();
+    const lockIfIdle=()=>{if(Date.now()-last>=timeout){lockVault();setPassword("");setConfirmation("");setScreen("unlock");return true;}return false;};
+    const activity=()=>{if(!lockIfIdle())last=Date.now();};
+    const visibility=()=>{if(!document.hidden)lockIfIdle();};
+    window.addEventListener("pointerdown",activity);window.addEventListener("keydown",activity);
+    window.addEventListener("focus",visibility);document.addEventListener("visibilitychange",visibility);
+    const timer=setInterval(lockIfIdle,30000);
+    return()=>{clearInterval(timer);window.removeEventListener("pointerdown",activity);window.removeEventListener("keydown",activity);window.removeEventListener("focus",visibility);document.removeEventListener("visibilitychange",visibility);};
+  },[screen]);
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -2697,7 +2716,7 @@ export default function FinanceSecureApp() {
         <p>Los movimientos y saldos se almacenan cifrados en este dispositivo. Necesitarás tu contraseña cada vez que abras la aplicación.</p>
         {screen === "setup" && (
           <p className="notice">
-            Primera configuración independiente. Los datos de la aplicación anterior NO se leerán ni se borrarán. Si tienes un respaldo JSON antiguo, impórtalo después desde Ajustes.
+            {isRustDesktop()?"Primera configuración Rust: caja SQLite cifrada independiente. No se modifican los datos de Electron. Puedes restaurar una copia cifrada desde Ajustes.":"Primera configuración independiente. Los datos de la aplicación anterior NO se leerán ni se borrarán. Si tienes un respaldo JSON antiguo, impórtalo después desde Ajustes."}
           </p>
         )}
         {screen !== "checking" ? (

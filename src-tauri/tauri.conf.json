@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ContaPlus Pro Rust",
+  "version": "0.7.0",
+  "identifier": "com.admobility26.contapluspro.rust",
+  "build": {
+    "beforeBuildCommand": "bun run rust:frontend",
+    "frontendDist": "../desktop-build/renderer"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": ["main-local"],
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "category": "Finance",
+    "shortDescription": "Asistente financiero doméstico privado",
+    "macOS": { "minimumSystemVersion": "14.4" }
+  }
+}

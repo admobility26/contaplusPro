@@ -15,6 +15,10 @@ Asistente conversacional local por reglas, previsión doméstica a 12 meses con 
 - Importación CSV/PDF con revisión previa, OCR en español en el propio dispositivo y auditoría básica de duplicados.
 - Caja cifrada local (AES-256-GCM / PBKDF2), pantalla de contraseña y copias de seguridad cifradas.
 
+## Edición Rust experimental (0.7.0)
+
+La rama `rust-edition` sustituye Electron por Tauri, con caja local cifrada SQLite y comunicación nativa Rust con los modelos locales. Conserva la interfaz y reglas de la edición 0.6.0. La caja de datos es independiente. Consulta [instalación y pruebas de la edición Rust](docs/desktop-rust.md).
+
 ## Edición de escritorio macOS
 
 La edición 0.6.0 para Apple Silicon convierte el chat principal en un asistente de instrucciones: crea/renombra/archiva cuentas, registra y corrige movimientos, propone categorías, configura presupuestos y programa cuotas con revisión editable y guardado atómico. La IA local opcional utiliza Ollama (Qwen3 8B recomendado, 4B alternativo; descarga guiada) o LM Studio. Las consultas y las cifras las calcula el motor determinista. Conserva el registro rápido, OCR local, conciliación, aprendizaje de categorías, calendario, simulador y deshacer los cambios de movimientos. Consulta [instalación y compilación](docs/desktop-mac.md).
