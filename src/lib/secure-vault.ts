@@ -42,7 +42,7 @@ function encode(bytes: Uint8Array): string {
   return btoa(result);
 }
 
-function decode(value: string): Uint8Array {
+function decode(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 }
 
@@ -80,7 +80,7 @@ function validateData(value: unknown): asserts value is BackupData {
   ) throw new Error("El contenido de la copia no es compatible.");
 }
 
-async function derive(password: string, salt: Uint8Array, iterations: number) {
+async function derive(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number) {
   requireCrypto();
   const root = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(

@@ -11,7 +11,9 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "desktop:build": "node scripts/build-desktop.mjs",
+    "desktop:package:mac": "npm run desktop:build && npx --yes --package=@electron/packager@20.3.1 electron-packager desktop-build/stage \"ContaPlus Pro\" --platform=darwin --arch=arm64 --electron-version=45.8.2 --app-bundle-id=com.admobility26.contapluspro --app-version=0.6.0 --app-category-type=public.app-category.finance --icon=desktop/icon.icns --out=desktop-build/packages --overwrite"
   },
   "overrides": {
     "rolldown": "1.2.1"

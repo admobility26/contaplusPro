@@ -2,6 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Category, ImportCandidate, Transaction } from '../types'
 import { classify, isLikelyDuplicate } from './finance'
+import { learnedCategory } from './classification'
 import { parseBankAmount, parseBankDate } from './bank-parser'
 import { groupPdfTextRows, type PositionedPdfText } from './pdf-layout'
 import { ensureReadableStreamAsyncIterator } from './stream-polyfill'
@@ -33,7 +34,7 @@ async function readTextItems(page: Awaited<ReturnType<pdfjsLib.PDFDocumentProxy[
 
 export async function extractPdfText(file:File){
   const bytes=new Uint8Array(await file.arrayBuffer())
-  const pdf=await pdfjsLib.getDocument({data:bytes}).promise
+  const pdf=await pdfjsLib.getDocument({data:bytes, cMapUrl:"/pdfjs/cmaps/", cMapPacked:true, standardFontDataUrl:"/pdfjs/standard_fonts/", wasmUrl:"/pdfjs/wasm/", iccUrl:"/pdfjs/iccs/"}).promise
   let full=''
   const pages:string[]=[]
   for(let p=1;p<=pdf.numPages;p++){
@@ -67,15 +68,16 @@ export async function parseCsv(file:File,accountId:string,categories:Category[],
   const out:ImportCandidate[]=[]
   for(const line of lines.slice(1)){
     const cells=splitCsvLine(line,delim); if(cells.length<2)continue
-    const dateRaw=cells[dateI>=0?dateI:0]||''; const date=parseBankDate(dateRaw)||(/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)?dateRaw:''); if(!date)continue
+    const dateRaw=cells[dateI>=0?dateI:0]||''; const date=parseBankDate(dateRaw); if(!date)continue
     const description=cells[descI>=0?descI:1]||'Movimiento importado'
     let amount=NaN
     if(amtI>=0)amount=parseBankAmount(cells[amtI]||'')
     else { const cr=parseBankAmount(cells[creditI]||''); const db=parseBankAmount(cells[debitI]||''); amount=Number.isFinite(cr)&&cr!==0?Math.abs(cr):Number.isFinite(db)?-Math.abs(db):NaN }
     if(!Number.isFinite(amount))continue
-    const category=classify(description,amount,categories)!; const type=category.type==='transfer'?'transfer':amount>=0?'income':'expense'
-    const candidate={id:uuid(),date,description,amount,type,categoryId:category.id,accountId,confidence:0.92,duplicate:false,selected:true} as ImportCandidate
-    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,out as Transaction[]); if(candidate.duplicate)candidate.selected=false; out.push(candidate)
+    const base=classify(description,amount,categories)!; const type=base.type==='transfer'?'transfer':amount>=0?'income':'expense'
+    const learned=learnedCategory(description,type,categories,existing); const category=learned??base
+    const candidate={id:uuid(),date,description,originalDescription:description,amount,type,categoryId:category.id,accountId,confidence:0.92,duplicate:false,selected:true,...(learned ? {learned:true} : {})} as ImportCandidate
+    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,out); if(candidate.duplicate)candidate.selected=false; out.push(candidate)
   }
   return out
 }

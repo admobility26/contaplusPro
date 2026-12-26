@@ -40,3 +40,6 @@ copias/
 private-data/
 finanzas-local-*.json
 finanzas-seguras-*.json
+
+public/pdfjs/
+desktop-build/

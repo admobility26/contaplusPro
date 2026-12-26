@@ -15,6 +15,8 @@ describe("Importación y clasificación bancaria", () => {
     expect(Number.isNaN(parseBankAmount("  "))).toBe(true);
     expect(parseBankDate("31/02/2026")).toBe("");
     expect(parseBankDate("30/11/2026")).toBe("2026-11-30");
+    expect(parseBankDate("2026-12-23")).toBe("2026-12-23");
+    expect(parseBankDate("2026-02-31")).toBe("");
   });
 
   test("una compra VISA es gasto, no liquidación de tarjeta", () => {

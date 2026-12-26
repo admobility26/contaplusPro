@@ -4,12 +4,20 @@
 
 > **Fase de pruebas.** No introducir extractos ni saldos reales hasta superar las pruebas de seguridad, migración e integridad bancaria descritas en [docs/fase-1-seguridad.md](docs/fase-1-seguridad.md).
 
+## Fase 2 (desarrollo)
+
+Asistente conversacional local por reglas, previsión doméstica a 12 meses con pagos futuros, análisis recurrente y conciliación con revisión y deshacer. Consulta [fase 2: asistente doméstico](docs/fase-2-asistente.md).
+
 ## Lo que ya incluye
 
 - Cuentas corrientes, tarjetas, préstamos, hipotecas y saldos manuales.
 - Registro y edición de movimientos y categorías; dashboard y asesor por reglas.
 - Importación CSV/PDF con revisión previa, OCR en español en el propio dispositivo y auditoría básica de duplicados.
 - Caja cifrada local (AES-256-GCM / PBKDF2), pantalla de contraseña y copias de seguridad cifradas.
+
+## Edición de escritorio macOS
+
+La edición 0.6.0 para Apple Silicon convierte el chat principal en un asistente de instrucciones: crea/renombra/archiva cuentas, registra y corrige movimientos, propone categorías, configura presupuestos y programa cuotas con revisión editable y guardado atómico. La IA local opcional utiliza Ollama (Qwen3 8B recomendado, 4B alternativo; descarga guiada) o LM Studio. Las consultas y las cifras las calcula el motor determinista. Conserva el registro rápido, OCR local, conciliación, aprendizaje de categorías, calendario, simulador y deshacer los cambios de movimientos. Consulta [instalación y compilación](docs/desktop-mac.md).
 
 ## Desarrollo (ordenador)
 

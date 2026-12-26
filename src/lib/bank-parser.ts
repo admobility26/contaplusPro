@@ -1,7 +1,8 @@
 import type { Category, ImportCandidate, Transaction } from '../types'
 import { classify, isLikelyDuplicate } from './finance'
+import { learnedCategory } from './classification'
 
-const DATE_RE=/(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/
+const DATE_RE=/(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?!\d)/
 const AMOUNT_RE=/([+-]?\s?(?:\d{1,3}(?:\.\d{3})+|\d+)[,.]\d{2}(?:\s*-)?)/g
 
 type BankProfile = {
@@ -32,9 +33,12 @@ export function detectBank(text:string) {
 }
 
 export function parseBankDate(dateText:string){
-  const m=dateText.match(DATE_RE); if(!m) return ''
-  let y=Number(m[3]); if(y<100)y+=2000
-  const month=Number(m[2]); const day=Number(m[1]);
+  const text=dateText.trim()
+  const iso=text.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  const m=text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/)
+  if(!iso&&!m)return ''
+  let y=Number(iso?iso[1]:m![3]); if(y<100)y+=2000
+  const month=Number(iso?iso[2]:m![2]); const day=Number(iso?iso[3]:m![1]);
   const valid=new Date(Date.UTC(y,month-1,day));
   if(y<1900||y>2100||valid.getUTCFullYear()!==y||valid.getUTCMonth()!==month-1||valid.getUTCDate()!==day)return ''
   return `${y.toString().padStart(4,'0')}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`
@@ -117,10 +121,13 @@ export function parseBankTextDetailed(text:string, accountId:string, categories:
     const transferWithExpense=/traspaso.*(?:cuota\s+mensual|seguro|recibo|compra|comision)/i.test(line)
     const classificationText=(cardPurchase?description.replace(/\b(?:visa|tarjeta)\b/gi,''):description)
       .replace(transferWithExpense?/\btraspaso\b/gi:/$^/g,'')
-    const category=specializedCategory(line,categories)??classify(classificationText,amount,categories)!
-    const type=category.type==='transfer'?'transfer':amount>=0?'income':'expense'
-    const candidate:ImportCandidate={id:crypto.randomUUID(),date,description,amount,type,categoryId:category.id,accountId,confidence:ambiguous?0.35:/[+-]/.test(chosen.raw)?0.88:0.68,duplicate:false,selected:!ambiguous}
-    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,candidates as Transaction[])
+    const specialized=specializedCategory(line,categories)
+    const base=specialized??classify(classificationText,amount,categories)!
+    const type=base.type==='transfer'?'transfer':amount>=0?'income':'expense'
+    const learned=specialized ? undefined : learnedCategory(description,type,categories,existing)
+    const category=learned??base
+    const candidate:ImportCandidate={id:crypto.randomUUID(),date,description,originalDescription:description,amount,type,categoryId:category.id,accountId,confidence:ambiguous?0.35:/[+-]/.test(chosen.raw)?0.88:0.68,duplicate:false,selected:!ambiguous,...(learned ? {learned:true} : {})}
+    candidate.duplicate=isLikelyDuplicate(candidate,existing)||isLikelyDuplicate(candidate,candidates)
     if(candidate.duplicate) candidate.selected=false
     candidates.push(candidate)
   }

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
+  Bot,
+  CalendarDays,
   BookOpenCheck,
   CircleDollarSign,
   Download,
@@ -53,6 +55,7 @@ import {
   saveSettings,
   saveTransactionEntry,
   saveTransactions,
+  changeTransactionCategories, markTransactionsReviewed, undoLastTransactionChange,
   seedIfNeeded,
 } from "../lib/db";
 import {
@@ -68,7 +71,15 @@ import { extractPdfText, parseBankTextDetailed, parseCsv } from "../lib/parser";
 import { ocrPdf } from "../lib/ocr";
 import { createVault, exportEncryptedBackup, lockVault, restoreEncryptedBackup, unlockVault, vaultExists } from "../lib/secure-vault";
 
+import { AssistantPage, BudgetPage, ReconcilePage } from "./HouseholdAssistant";
+import type {AgentPrefill} from "../lib/finance-agent";
+import { editSource } from "../lib/transaction-entry";
+import { validDate, money } from "../lib/household";
+
 const nav = [
+  ["assistant", "Asistente", Bot],
+  ["budget", "Presupuesto y cuotas", CalendarDays],
+  ["reconcile", "Conciliar saldo", FileSearch],
   ["dashboard", "Resumen", BarChart3],
   ["transactions", "Movimientos", ReceiptText],
   ["import", "Importar", Upload],
@@ -133,7 +144,10 @@ function runningAccountBalances(account: Account | undefined, transactions: Tran
 }
 
 function App({ onLock }: { onLock: () => void }) {
-  const [view, setView] = useState<View>("dashboard");
+  const [view, setView] = useState<View>("assistant");
+  const [agentPrefill,setAgentPrefill]=useState<AgentPrefill|undefined>();
+  const [editRequest, setEditRequest] = useState<string | null>(null);
+  const [reviewRequest,setReviewRequest]=useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -145,6 +159,8 @@ function App({ onLock }: { onLock: () => void }) {
   const [month, setMonth] = useState(currentMonth);
   const [ready, setReady] = useState(false);
   const [sidebar, setSidebar] = useState(false);
+  const [moreNav, setMoreNav] = useState(false);
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [view]);
   const refresh = async () => {
     const d = await getAllData();
     setAccounts(d.accounts);
@@ -178,11 +194,12 @@ function App({ onLock }: { onLock: () => void }) {
           </button>
         </div>
         <nav>
-          {nav.map(([id, label, I]) => (
+          {nav.filter(([id]) => ["assistant","budget","reconcile","transactions","import","accounts"].includes(id) || moreNav || id === view).map(([id, label, I]) => (
             <button
               key={id}
               className={view === id ? "active" : ""}
               onClick={() => {
+                setEditRequest(null);setReviewRequest(false);setAgentPrefill(undefined);
                 setView(id);
                 setSidebar(false);
               }}
@@ -191,6 +208,7 @@ function App({ onLock }: { onLock: () => void }) {
               <span>{label}</span>
             </button>
           ))}
+          <button type="button" onClick={() => setMoreNav(v => !v)} aria-expanded={moreNav}><Menu size={19}/><span>{moreNav ? "Menos opciones" : "Más opciones"}</span></button>
         </nav>
         <div className="privacy-card">
           <ShieldCheck size={18} />
@@ -216,6 +234,10 @@ function App({ onLock }: { onLock: () => void }) {
           <button type="button" className="icon-btn" title="Bloquear caja cifrada" aria-label="Bloquear caja cifrada" onClick={() => { lockVault(); onLock(); }}><LockKeyhole size={20} /></button>
         </header>
         <div className="content">
+          {view === "assistant" && <AssistantPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} go={(page,prefill)=>{setAgentPrefill(prefill);setView(page);}} editMovement={(id) => { setEditRequest(id); setView("transactions"); }} openReview={()=>{setReviewRequest(true);setView("transactions");}} />}
+          {view === "budget" && <BudgetPage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} />}
+          {view === "reconcile" && <ReconcilePage accounts={accounts} categories={categories} transactions={transactions} settings={settings} month={month} refresh={refresh} prefill={agentPrefill} />}
+
           {view === "dashboard" && (
             <Dashboard
               transactions={transactions}
@@ -231,10 +253,14 @@ function App({ onLock }: { onLock: () => void }) {
               categories={categories}
               accounts={accounts}
               refresh={refresh}
+              editRequest={editRequest}
+              acknowledgeEdit={() => setEditRequest(null)}
+              settings={settings} reviewRequest={reviewRequest} acknowledgeReview={()=>setReviewRequest(false)}
             />
           )}
           {view === "import" && (
             <ImportPage
+              prefill={agentPrefill}
               accounts={accounts}
               categories={categories}
               transactions={transactions}
@@ -544,48 +570,55 @@ function TransactionsPage({
   categories,
   accounts,
   refresh,
+  editRequest,
+  acknowledgeEdit,
+  settings,reviewRequest,acknowledgeReview,
 }: {
   transactions: Transaction[];
   categories: Category[];
   accounts: Account[];
   refresh: () => Promise<void>;
+  editRequest: string | null;
+  acknowledgeEdit: () => void;
+  settings:AppSettings; reviewRequest:boolean; acknowledgeReview:()=>void;
 }) {
   const [search, setSearch] = useState("");
   const [type, setType] = useState<"all" | TxType>("all");
   const [edit, setEdit] = useState<Transaction | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [accountId, setAccountId] = useState(
-    accounts.find((a) => a.active)?.id || accounts[0]?.id || "",
-  );
+  const [accountId, setAccountId] = useState("all");
+  const [selectedMonth, setSelectedMonth] = useState("all");
+  const [saveNotice, setSaveNotice] = useState("");
+  const [pendingOnly,setPendingOnly]=useState(reviewRequest);
+  const [bulkCategory,setBulkCategory]=useState("");
+  const [bulkBusy,setBulkBusy]=useState(false);
+  useEffect(()=>{if(reviewRequest){setPendingOnly(true);setAccountId("all");setSelectedMonth("all");acknowledgeReview();}},[reviewRequest,acknowledgeReview]);
+  useEffect(() => {
+    if (!editRequest) return;
+    const target = transactions.find(t => t.id === editRequest);
+    if (target) {
+      setEdit(editSource(target, transactions));
+      setAccountId("all");
+      setSelectedMonth("all");
+    }
+    acknowledgeEdit();
+  }, [editRequest, transactions, acknowledgeEdit]);
   const accountMonths = useMemo(
-    () =>
-      [
-        ...new Set(
-          transactions.filter((t) => t.accountId === accountId).map((t) => t.date.slice(0, 7)),
-        ),
-      ]
-        .sort()
-        .reverse(),
+    () => [...new Set(transactions.filter(t=>accountId==="all" || t.accountId===accountId).map(t=>t.date.slice(0,7)))].sort().reverse(),
     [accountId, transactions],
   );
-  const [selectedMonth, setSelectedMonth] = useState(
-    transactions
-      .filter((t) => t.accountId === (accounts.find((a) => a.active)?.id || accounts[0]?.id))
-      .map((t) => t.date.slice(0, 7))
-      .sort()
-      .at(-1) || currentMonth,
-  );
   useEffect(() => {
-    if (!accountMonths.includes(selectedMonth)) setSelectedMonth(accountMonths[0] || currentMonth);
-  }, [accountId, accountMonths, selectedMonth]);
-  useEffect(() => setSelectedIds(new Set()), [accountId, selectedMonth]);
+    if (selectedMonth !== "all" && !accountMonths.includes(selectedMonth)) setSelectedMonth("all");
+  }, [accountMonths, selectedMonth]);
+  useEffect(() => {setSelectedIds(new Set());setBulkCategory("");}, [accountId, selectedMonth, search, type, pendingOnly]);
   const monthTransactions = transactions.filter(
-    (t) => t.accountId === accountId && t.date.startsWith(selectedMonth),
+    t => (accountId === "all" || t.accountId === accountId) && (selectedMonth === "all" || t.date.startsWith(selectedMonth)),
   );
   const filtered = monthTransactions.filter(
     (t) =>
+      (!pendingOnly || !t.reviewed) &&
       (type === "all" || t.type === type) &&
-      `${t.description} ${t.notes || ""}`.toLowerCase().includes(search.toLowerCase()),
+      `${t.description} ${t.notes || ""} ${accounts.find(a=>a.id===t.accountId)?.name || ""} ${categories.find(c=>c.id===t.categoryId)?.name || ""} ${t.date} ${t.amount}`.toLowerCase().includes(search.toLowerCase()),
   );
   const monthIncome = monthTransactions
     .filter((t) => t.type === "income" && !t.excluded)
@@ -598,52 +631,70 @@ function TransactionsPage({
   const selectedAccount = accounts.find((a) => a.id === accountId);
   const currentBalance = selectedAccount ? realAccountBalance(selectedAccount, transactions) : 0;
   const balancesAfterMovement = useMemo(
-    () => runningAccountBalances(selectedAccount, transactions),
-    [selectedAccount, transactions],
+    () => new Map(accounts.flatMap(a=>[...runningAccountBalances(a,transactions)])),
+    [accounts, transactions],
   );
   const remove = async (t: Transaction) => {
     if (confirm(`¿Eliminar "${t.description}"?`)) {
-      await deleteTransaction(t.id);
-      await refresh();
+      try {await deleteTransaction(t.id); await refresh();setSaveNotice("Movimiento eliminado. Puedes deshacer la última operación.");}
+      catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo eliminar.");}
     }
   };
   const removeSelected = async () => {
     const ids = [...selectedIds];
     if (!ids.length || !confirm(`¿Eliminar los ${ids.length} movimientos seleccionados?`)) return;
-    await deleteTransactions(ids);
-    setSelectedIds(new Set());
-    await refresh();
+    try {await deleteTransactions(ids); setSelectedIds(new Set()); await refresh();setSaveNotice("Movimientos eliminados. Puedes deshacer la última operación.");}
+    catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo eliminar.");}
   };
   const removeAll = async () => {
+    if (accountId==="all") return;
     const count = transactions.filter((t) => t.accountId === accountId).length;
     if (
       !count ||
       !confirm(
-        `¿Eliminar TODOS los ${count} movimientos de "${selectedAccount?.name || "esta cuenta"}"? Esta acción no se puede deshacer.`,
+        `¿Eliminar TODOS los ${count} movimientos de "${selectedAccount?.name || "esta cuenta"}"? Podrás deshacer esta operación mientras sea la última modificación.`,
       )
     )
       return;
-    await deleteAccountTransactions(accountId);
-    setSelectedIds(new Set());
-    await refresh();
+    try {await deleteAccountTransactions(accountId); setSelectedIds(new Set()); await refresh();setSaveNotice("Movimientos borrados. Puedes deshacer la última operación.");}
+    catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo eliminar.");}
+  };
+  const selectedRows=filtered.filter(t=>selectedIds.has(t.id));
+  const selectedType=selectedRows.length && selectedRows.every(t=>t.type===selectedRows[0]!.type&&t.type!=="transfer"&&!t.transferPairId)?selectedRows[0]!.type:"";
+  const undoRecord=settings.transactionHistory?.[0];
+  const doBulk=async(action:"category"|"review"|"undo")=>{
+    if(bulkBusy)return;
+    const ids=selectedRows.map(t=>t.id);
+    if(action==="undo"&&!confirm(`¿Deshacer: ${undoRecord?.label}? Si hay periodos conciliados, revisa sus saldos.`))return;
+    if(action==="category"&&!confirm(`¿Cambiar la categoría de ${ids.length} movimientos? Se recordará tu corrección.`))return;
+    if(action==="review"&&!confirm(`¿Confirmas que has revisado ${ids.length} movimientos?`))return;
+    setBulkBusy(true);
+    try {
+      if(action==="undo")await undoLastTransactionChange();
+      else if(action==="review")await markTransactionsReviewed(ids);
+      else await changeTransactionCategories(ids,bulkCategory);
+      setSelectedIds(new Set());setBulkCategory("");await refresh();
+      setSaveNotice(action==="undo"?"Última modificación deshecha. Revisa la conciliación si afecta a un periodo cerrado.":"Movimientos actualizados.");
+    }catch(e){setSaveNotice(e instanceof Error?e.message:"No se pudo completar la operación.");}
+    finally{setBulkBusy(false);}
   };
   const allVisibleSelected = filtered.length > 0 && filtered.every((t) => selectedIds.has(t.id));
   return (
     <>
       <div className="kpi-grid">
         <Kpi
-          title="Saldo actual"
-          value={euro.format(currentBalance)}
-          hint={selectedAccount?.name || "Sin cuenta"}
+          title={selectedAccount ? "Saldo actual" : "Cuentas"}
+          value={selectedAccount ? euro.format(currentBalance) : String(accounts.length)}
+          hint={selectedAccount?.name || "Todas las cuentas"}
           tone={currentBalance >= 0 ? "good" : "bad"}
         />
         <Kpi
-          title="Ingresos del mes"
+          title={selectedMonth==="all" ? "Ingresos del histórico" : "Ingresos del mes"}
           value={euro.format(monthIncome)}
-          hint={selectedMonth}
+          hint={selectedMonth==="all" ? "Todo el histórico" : selectedMonth}
           tone="good"
         />
-        <Kpi title="Gastos del mes" value={euro.format(monthExpenses)} hint={selectedMonth} />
+        <Kpi title={selectedMonth==="all" ? "Gastos del histórico" : "Gastos del mes"} value={euro.format(monthExpenses)} hint={selectedMonth==="all" ? "Todo el histórico" : selectedMonth} />
         <Kpi
           title="Resultado"
           value={euro.format(monthIncome - monthExpenses)}
@@ -658,11 +709,10 @@ function TransactionsPage({
             value={accountId}
             onChange={(e) => setAccountId(e.target.value)}
           >
-            {accounts
-              .filter((a) => a.active)
-              .map((a) => (
+            <option value="all">Todas las cuentas</option>
+            {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.name}
+                  {a.name}{a.active ? "" : " (archivada)"}
                 </option>
               ))}
           </select>
@@ -671,18 +721,11 @@ function TransactionsPage({
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
           >
-            {accountMonths.length ? (
-              accountMonths.map((month) => (
-                <option key={month} value={month}>
-                  {month}
-                </option>
-              ))
-            ) : (
-              <option value={selectedMonth}>{selectedMonth}</option>
-            )}
+            <option value="all">Todo el histórico</option>
+            {accountMonths.map(month=><option key={month} value={month}>{month}</option>)}
           </select>
           <input
-            placeholder="Buscar concepto o nota…"
+            placeholder="Buscar concepto, cuenta o categoría…" aria-label="Buscar movimientos"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -692,10 +735,12 @@ function TransactionsPage({
             <option value="expense">Gastos</option>
             <option value="transfer">Transferencias</option>
           </select>
+          <button className={pendingOnly?"primary":"secondary-action"} onClick={()=>setPendingOnly(v=>!v)} aria-pressed={pendingOnly}>{pendingOnly?"Pendientes seleccionados":"Pendientes de revisar"} ({transactions.filter(t=>!t.reviewed).length})</button>
+          <button className="secondary-action" disabled={!undoRecord||bulkBusy} onClick={()=>void doBulk("undo")} title={undoRecord?.label||"Sin modificaciones"}>Deshacer último cambio</button>
           <button
             className="primary"
             onClick={() =>
-              setEdit(blankTransaction(accounts, categories, accountId, selectedMonth))
+              setEdit(blankTransaction(accounts, categories, accountId==="all" ? undefined : accountId, selectedMonth==="all" ? undefined : selectedMonth))
             }
           >
             <Plus size={17} />
@@ -707,13 +752,20 @@ function TransactionsPage({
           </button>
           <button
             className="danger"
-            disabled={!transactions.some((t) => t.accountId === accountId)}
+            disabled={accountId==="all" || !transactions.some((t) => t.accountId === accountId)}
             onClick={removeAll}
           >
             <Trash2 size={17} />
             Borrar todos de esta cuenta
           </button>
         </div>
+        {selectedRows.length>0&&<div className="bulk-toolbar">
+          <b>{selectedRows.length} seleccionados</b>
+          {selectedType&&<><select aria-label="Nueva categoría del lote" value={bulkCategory} onChange={e=>setBulkCategory(e.target.value)}><option value="">Cambiar categoría…</option><CategoryOptions categories={categories.filter(c=>c.type===selectedType)}/></select><button className="primary" disabled={!bulkCategory||bulkBusy} onClick={()=>void doBulk("category")}>Aplicar categoría</button></>}
+          <button className="secondary-action" disabled={bulkBusy} onClick={()=>void doBulk("review")}>Marcar revisados</button>
+        </div>}
+        {undoRecord&&<p className="home-note">Última modificación: {undoRecord.label}. Se conserva un historial cifrado de las últimas 20 operaciones.</p>}
+        {saveNotice && <p className="notice" role="status">{saveNotice}</p>}
         <div className="table-wrap">
           <table>
             <thead>
@@ -737,10 +789,11 @@ function TransactionsPage({
                 </th>
                 <th>Fecha</th>
                 <th>Concepto</th>
+                <th>Cuenta / tarjeta</th>
                 <th>Categoría</th>
                 <th>Tipo</th>
                 <th className="right">Importe</th>
-                <th className="right">Saldo</th>
+                <th className="right">Saldo contable</th>
                 <th></th>
               </tr>
             </thead>
@@ -764,9 +817,11 @@ function TransactionsPage({
                   </td>
                   <td>{formatDate(t.date)}</td>
                   <td>
-                    <b>{t.description}</b>
+                    <button className="movement-concept" title="Editar movimiento" onClick={()=>setEdit(editSource(t,transactions))}>{t.description}</button>
+                    {!t.reviewed&&<small className="block danger-text">Pendiente de revisar</small>}
                     {t.notes && <small className="block">{t.notes}</small>}
                   </td>
+                  <td>{accounts.find(a=>a.id===t.accountId)?.name || "Cuenta no encontrada"}</td>
                   <td>{categories.find((c) => c.id === t.categoryId)?.name || "Sin categoría"}</td>
                   <td>
                     <Tag type={t.type} />
@@ -781,8 +836,8 @@ function TransactionsPage({
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button className="icon-btn" title="Editar" onClick={() => setEdit(t)}>
-                        <Pencil size={16} />
+                      <button className="movement-edit" aria-label={`Editar ${t.description}`} onClick={() => setEdit(editSource(t,transactions))}>
+                        <Pencil size={16} /> Editar
                       </button>
                       <button
                         className="icon-btn danger"
@@ -806,14 +861,14 @@ function TransactionsPage({
           accounts={accounts}
           categories={categories}
           onClose={() => setEdit(null)}
+          isExisting={transactions.some(t=>t.id===edit.id)}
           onSave={async (t) => {
-            try {
-              await saveTransactionEntry(t);
-              setEdit(null);
-              await refresh();
-            } catch (error: unknown) {
-              alert(error instanceof Error ? error.message : "No se pudo guardar el movimiento.");
-            }
+            await saveTransactionEntry(t);
+            await refresh();
+            setEdit(null);
+            setAccountId("all"); setSelectedMonth("all"); setType("all"); setSearch(""); setPendingOnly(false);
+            setSelectedIds(new Set());
+            setSaveNotice("Movimiento guardado. Saldos y presupuesto actualizados.");
           }}
         />
       )}
@@ -832,8 +887,8 @@ function blankTransaction(
     description: "",
     amount: 0,
     type: "expense",
-    categoryId: categories.find((c) => c.type === "expense")?.id || "",
-    accountId: accountId || accounts[0]?.id || "",
+    categoryId: categories.find(c=>c.id==="exp-other")?.id || categories.find((c) => c.type === "expense")?.id || "",
+    accountId: accountId || accounts.find(a=>a.active)?.id || accounts[0]?.id || "",
     source: "manual",
     reviewed: true,
     excluded: false,
@@ -881,44 +936,62 @@ function TransactionModal({
   categories,
   onClose,
   onSave,
+  isExisting,
 }: {
   value: Transaction;
   accounts: Account[];
   categories: Category[];
   onClose: () => void;
-  onSave: (v: Transaction) => void;
+  onSave: (v: Transaction) => Promise<void>;
+  isExisting: boolean;
 }) {
   const [v, setV] = useState(value);
+  const [saving,setSaving] = useState(false);
+  const [error,setError] = useState("");
+  const originallyLinked = Boolean(value.transferPairId);
+  const isHistorical = accounts.some(a => a.reconciledDate && (
+    ((value.accountId === a.id || value.transferAccountId === a.id) && value.date<=a.reconciledDate) ||
+    ((v.accountId === a.id || v.transferAccountId === a.id) && v.date<=a.reconciledDate)
+  ));
   const cats = categories.filter(
     (c) => c.type === v.type || (v.type === "transfer" && c.type === "transfer"),
   );
   const selectedAccount = accounts.find((a) => a.id === v.accountId);
   const isCard = selectedAccount?.type === "credit";
+  const canInstallment = isCard && v.type === "expense";
   const isPayPal = selectedAccount?.type === "paypal";
-  const isCardSettlement = v.categoryId === "exp-card" || Boolean(v.cardAccountId);
+  const isCardSettlement = v.type === "transfer" && v.categoryId === "exp-card" && !v.transferAccountId;
   const set = (k: keyof Transaction, val: any) =>
     setV((x) => ({ ...x, [k]: val, updatedAt: new Date().toISOString() }));
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!v.description.trim()) return;
-    const principal = Math.abs(v.installmentPrincipal || 0);
-    const interest = Math.abs(v.installmentInterest || 0);
-    onSave(
-      v.installmentEnabled
-        ? { ...v, amount: v.type === "income" ? principal + interest : -(principal + interest) }
-        : v,
-    );
+    if (saving) return;
+    setError("");
+    if (!v.description.trim() || !validDate(v.date)) { setError("Introduce un concepto y una fecha válidos."); return; }
+    const installment = canInstallment && v.installmentEnabled;
+    const principal = Number(v.installmentPrincipal || 0), interest = Number(v.installmentInterest || 0);
+    const next = installment ? {
+      ...v, installmentNumber:v.installmentNumber ?? 1, installmentCount:v.installmentCount ?? 1,
+      installmentPrincipal:principal, installmentInterest:interest, amount:-money(principal+interest)
+    } : {...v, installmentEnabled:false};
+    setSaving(true);
+    try { await onSave(next); }
+    catch (e) { setError(e instanceof Error ? e.message : "No se pudo guardar el movimiento."); }
+    finally { setSaving(false); }
   };
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit}>
         <div className="modal-head">
-          <h2>Editar movimiento</h2>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <h2>{isExisting ? "Editar movimiento" : "Nuevo movimiento"}</h2>
+          <button type="button" className="icon-btn" aria-label="Cerrar editor" disabled={saving} onClick={onClose}>
             <X />
           </button>
         </div>
-        <div className="form-grid">
+        {isExisting && <p className="home-note">Origen: {value.source === "pdf" ? "Extracto PDF" : value.source === "csv" ? "Extracto CSV" : value.source === "backup" ? "Copia de seguridad" : value.source==="receipt" ? "Foto de ticket" : "Registro manual o asistente"}{value.sourceFile ? " · " + value.sourceFile : ""}</p>}
+        {originallyLinked && <p className="notice">Transferencia vinculada: se editará desde la cuenta de origen. Sus dos lados se actualizarán juntos. Si cambias el tipo, se eliminará el asiento vinculado.</p>}
+        {isHistorical && <p className="notice">Este movimiento afecta a un periodo ya conciliado. El saldo real de cierre indicado por ti se conserva; revisa la conciliación si cambias la fecha, la cuenta o el importe.</p>}
+        <fieldset className="movement-fields" disabled={saving}><div className="form-grid">
           <label>
             Fecha
             <input
@@ -938,7 +1011,8 @@ function TransactionModal({
                   const next = {
                     ...x,
                     type: t,
-                    categoryId: categories.find((c) => c.type === t)?.id || x.categoryId,
+                    categoryId: categories.find((c) => c.id === (t === "transfer" ? "transfer" : t === "income" ? "inc-other" : "exp-other"))?.id || categories.find(c=>c.type===t)?.id || "",
+                    installmentEnabled:t==="expense" && Boolean(x.installmentEnabled),
                     amount:
                       t === "expense"
                         ? -Math.abs(x.amount)
@@ -969,9 +1043,13 @@ function TransactionModal({
             <input
               type="number"
               step="0.01"
-              value={v.amount}
-              disabled={v.installmentEnabled}
-              onChange={(e) => set("amount", Number(e.target.value))}
+              value={v.type==="transfer" && !v.transferAccountId && isExisting && !originallyLinked ? v.amount : Math.abs(v.amount)}
+              disabled={Boolean(canInstallment && v.installmentEnabled)}
+              onChange={(e) => {
+                const amount=Number(e.target.value);
+                set("amount",v.type==="expense" ? -Math.abs(amount) : v.type==="income" ? Math.abs(amount) : v.transferAccountId || originallyLinked || !isExisting ? -Math.abs(amount) : amount);
+              }}
+              required
             />
           </label>
           <label>
@@ -983,6 +1061,9 @@ function TransactionModal({
                   const next = { ...x, accountId: e.target.value };
                   delete next.fundingAccountId;
                   delete next.cardAccountId;
+                  if (!accounts.some(a=>a.id===e.target.value && a.type==="credit")) {
+                    next.installmentEnabled=false; delete next.statementMonth;
+                  }
                   if (next.transferAccountId === e.target.value) delete next.transferAccountId;
                   return next;
                 })
@@ -997,15 +1078,15 @@ function TransactionModal({
           </label>
           {v.type === "transfer" && (
             <label>
-              Cuenta destino
+              {v.amount > 0 && !v.transferPairId && isExisting ? "Otra cuenta (origen del ingreso)" : "Cuenta destino"}
               <select
                 value={v.transferAccountId || ""}
                 onChange={(e) => set("transferAccountId", e.target.value)}
-                required
+                required={v.categoryId!=="exp-card" && (originallyLinked || !isExisting || value.type!=="transfer")}
               >
-                <option value="">Selecciona destino</option>
+                <option value="">Sin vincular</option>
                 {accounts
-                  .filter((a) => a.active && a.id !== v.accountId)
+                  .filter((a) => a.id !== v.accountId)
                   .map((a) => (
                     <option value={a.id} key={a.id}>
                       {a.name}
@@ -1016,7 +1097,8 @@ function TransactionModal({
           )}
           <label>
             Categoría
-            <select value={v.categoryId} onChange={(e) => set("categoryId", e.target.value)}>
+            <select value={v.categoryId} required onChange={(e) => set("categoryId", e.target.value)}>
+              <option value="">Selecciona categoría</option>
               <CategoryOptions categories={cats} />
             </select>
           </label>
@@ -1030,7 +1112,7 @@ function TransactionModal({
               <option value="0">Pendiente</option>
             </select>
           </label>
-          {isCard && (
+          {canInstallment && (
             <>
               <label>
                 Mes de liquidación
@@ -1156,13 +1238,14 @@ function TransactionModal({
             />
             Excluir de análisis y asesor
           </label>
-        </div>
+        </div></fieldset>
+        {error && <p role="alert" className="notice danger-text">{error}</p>}
         <div className="modal-actions">
-          <button type="button" onClick={onClose}>
+          <button type="button" disabled={saving} onClick={onClose}>
             Cancelar
           </button>
-          <button className="primary" type="submit">
-            Guardar cambios
+          <button className="primary" type="submit" disabled={saving}>
+            {saving ? "Guardando…" : "Guardar cambios"}
           </button>
         </div>
       </form>
@@ -1171,6 +1254,7 @@ function TransactionModal({
 }
 
 function ImportPage({
+  prefill,
   accounts,
   categories,
   transactions,
@@ -1180,8 +1264,9 @@ function ImportPage({
   categories: Category[];
   transactions: Transaction[];
   refresh: () => Promise<void>;
+  prefill?:AgentPrefill|undefined;
 }) {
-  const [accountId, setAccountId] = useState(accounts[0]?.id || "");
+  const [accountId, setAccountId] = useState(accounts.find(a=>a.active&&a.id===prefill?.accountId)?.id||accounts.find(a=>a.active)?.id||"");
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [fileName, setFileName] = useState("");
   const [status, setStatus] = useState("");
@@ -1247,6 +1332,11 @@ function ImportPage({
     const selected = candidates.filter((c) => c.selected && !c.duplicate);
     const time = new Date().toISOString();
     try {
+      if (!selected.length) throw new Error("Selecciona al menos un movimiento.");
+      if(selected.some(c=>!validDate(c.date)||!c.description.trim()||!Number.isFinite(c.amount)||!c.amount||
+        !accounts.some(a=>a.id===c.accountId)||!categories.some(cat=>cat.id===c.categoryId&&cat.type===c.type)||
+        (c.type==="income"&&c.amount<0)||(c.type==="expense"&&c.amount>0)))
+        throw new Error("Comprueba las fechas, categorías y signos de los importes antes de guardar.");
       await saveTransactions(
       selected.map((c) => ({
         id: uid(),
@@ -1258,7 +1348,9 @@ function ImportPage({
         accountId: c.accountId,
         source: fileName.endsWith(".pdf") ? "pdf" : "csv",
         sourceFile: fileName,
-        reviewed: c.confidence >= 0.8,
+        importedDescription:c.originalDescription||c.description,
+        reviewed: Boolean(c.categoryConfirmed),
+        ...(c.categoryConfirmed ? {categoryConfirmed:true}:{}),
         excluded: false,
         createdAt: time,
         updatedAt: time,
@@ -1374,7 +1466,7 @@ function ImportPage({
                         value={c.categoryId}
                         onChange={(e) => {
                           const cat = categories.find((x) => x.id === e.target.value);
-                          update(c.id, { categoryId: e.target.value, type: cat?.type || c.type });
+                          update(c.id, { categoryId: e.target.value, type: cat?.type || c.type, categoryConfirmed:true });
                         }}
                       >
                         <CategoryOptions
@@ -1393,7 +1485,7 @@ function ImportPage({
                         onChange={(e) => update(c.id, { amount: Number(e.target.value) })}
                       />
                     </td>
-                    <td>{Math.round(c.confidence * 100)}%</td>
+                    <td>{Math.round(c.confidence * 100)}%{c.learned&&<small className="block positive">Categoría aprendida</small>}{c.categoryConfirmed&&<small className="block positive">Confirmada</small>}</td>
                   </tr>
                 ))}
               </tbody>

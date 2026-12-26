@@ -1,6 +1,11 @@
 import type { Account, AppSettings, BackupData, Category, Transaction } from "../types";
 import { defaultAccounts, defaultCategories, defaultSettings } from "./defaults";
 import { readVaultData, updateVaultData } from "./secure-vault";
+import { balanceAt, dayBefore, cents } from "./household";
+import { applyTransactionEntry } from "./transaction-entry";
+import { isLikelyDuplicate } from "./finance";
+import { createTransactionRecord, reverseTransactionRecord, bulkCategoryChange } from "./transaction-history";
+import { applyAgentActions, agentSnapshot, type AgentAction, type AgentConfig, type AgentTurn } from "./finance-agent";
 
 /** This application never opens, modifies or deletes the old app's IndexedDB. */
 export function getInitialData(): BackupData {
@@ -68,99 +73,91 @@ export async function saveTransaction(txn: Transaction) {
   });
 }
 
-const norm = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
-
+function writeJournal(data:BackupData, next:Transaction[], label:string) {
+  const record=createTransactionRecord(data.transactions,next,label);
+  if(record)data.settings.transactionHistory=[record,...(data.settings.transactionHistory||[])].slice(0,20);
+  data.transactions=next;
+}
 export async function saveTransactionEntry(txn: Transaction) {
-  await updateVaultData((data) => {
-    const existing = data.transactions.find((row) => row.id === txn.id);
-    const effectiveAmount =
-      txn.type === "transfer" && txn.transferAccountId ? -Math.abs(txn.amount) : txn.amount;
-    const duplicate = data.transactions.some((row) =>
-      row.id !== txn.id &&
-      row.id !== existing?.transferPairId &&
-      row.accountId === txn.accountId &&
-      row.date === txn.date &&
-      Math.abs(row.amount - effectiveAmount) < 0.005 &&
-      norm(row.description) === norm(txn.description),
-    );
-    if (duplicate) throw new Error("Ya existe un movimiento igual en esta cuenta y fecha.");
-    const updated = data.transactions.filter((row) =>
-      row.id !== txn.id && row.id !== existing?.transferPairId,
-    );
-    if (txn.type === "transfer" && txn.transferAccountId) {
-      if (txn.transferAccountId === txn.accountId)
-        throw new Error("La cuenta de destino debe ser diferente de la de origen.");
-      const pairId = existing?.transferPairId || txn.transferPairId || crypto.randomUUID();
-      const time = new Date().toISOString();
-      updated.push({
-        ...txn,
-        amount: -Math.abs(txn.amount),
-        categoryId: "transfer",
-        transferPairId: pairId,
-        updatedAt: time,
-      });
-      updated.push({
-        ...txn,
-        id: pairId,
-        accountId: txn.transferAccountId,
-        transferAccountId: txn.accountId,
-        transferPairId: txn.id,
-        amount: Math.abs(txn.amount),
-        categoryId: "transfer",
-        source: "manual",
-        createdAt: existing?.createdAt || time,
-        updatedAt: time,
-      });
-    } else {
-      const clean = { ...txn };
-      delete clean.transferPairId;
-      updated.push(clean);
-    }
-    data.transactions = updated;
+  await updateVaultData(data=> {
+    const existing=data.transactions.some(t=>t.id===txn.id);
+    const next=applyTransactionEntry(data.transactions,{...txn,categoryConfirmed:txn.reviewed},data.accounts,data.categories);
+    writeJournal(data,next,existing?"Editar movimiento":"Registrar movimiento");
   });
 }
-
+export async function saveTransactionEntries(txns:Transaction[]) {
+  await updateVaultData(data=>{
+    if(!txns.length||txns.length>20)throw new Error("Introduce entre 1 y 20 movimientos.");
+    let next=data.transactions;
+    for(const t of txns) {
+      if(next.some(r=>r.id===t.id))throw new Error("Movimiento ya existente.");
+      next=applyTransactionEntry(next,{...t,categoryConfirmed:true},data.accounts,data.categories);
+    }
+    writeJournal(data,next,"Registrar "+txns.length+" movimientos");
+  });
+}
 export async function saveTransactions(txns: Transaction[]) {
   await updateVaultData((data) => {
     const ids = new Set(data.transactions.map((row) => row.id));
+    const next=data.transactions.slice();
     for (const transaction of txns) {
       if (ids.has(transaction.id)) throw new Error("Identificador de movimiento duplicado.");
+      if (isLikelyDuplicate(transaction,next)) throw new Error("Posible duplicado al guardar: "+transaction.description+". Revisa la selección.");
       ids.add(transaction.id);
-      data.transactions.push(transaction);
+      next.push(transaction);
     }
+    writeJournal(data,next,"Importar "+txns.length+" movimientos");
   });
 }
-
-export async function deleteTransaction(id: string) {
-  await updateVaultData((data) => {
-    const row = data.transactions.find((t) => t.id === id);
-    const ids = new Set([id, ...(row?.transferPairId ? [row.transferPairId] : [])]);
-    data.transactions = data.transactions.filter((t) => !ids.has(t.id));
+export async function changeTransactionCategories(ids:string[],categoryId:string) {
+  await updateVaultData(data=>{
+    const category=data.categories.find(c=>c.id===categoryId);
+    if(!category)throw new Error("Categoría no encontrada.");
+    writeJournal(data,bulkCategoryChange(data.transactions,ids,category),"Cambiar categoría de "+ids.length+" movimientos");
   });
 }
-
-export async function deleteTransactions(ids: string[]) {
-  await updateVaultData((data) => {
-    const expanded = new Set(ids);
-    for (const row of data.transactions) {
-      if (expanded.has(row.id) && row.transferPairId) expanded.add(row.transferPairId);
-    }
-    data.transactions = data.transactions.filter((row) => !expanded.has(row.id));
+export async function markTransactionsReviewed(ids:string[]) {
+  await updateVaultData(data=>{
+    const selected=new Set(ids);
+    if (!selected.size||[...selected].some(id=>!data.transactions.some(t=>t.id===id))) throw new Error("Selección no válida.");
+    const now=new Date().toISOString();
+    writeJournal(data,data.transactions.map(t=>selected.has(t.id)?{...t,reviewed:true,categoryConfirmed:true,updatedAt:now}:t),"Confirmar "+ids.length+" movimientos");
   });
 }
-
-export async function deleteAccountTransactions(accountId: string) {
-  await updateVaultData((data) => {
-    const expanded = new Set(data.transactions.filter((t) => t.accountId === accountId).map((t) => t.id));
-    for (const row of data.transactions) {
-      if (expanded.has(row.id) && row.transferPairId) expanded.add(row.transferPairId);
-    }
-    data.transactions = data.transactions.filter((row) => !expanded.has(row.id));
+export async function undoLastTransactionChange() {
+  await updateVaultData(data=>{
+    const history=data.settings.transactionHistory||[];
+    const record=history[0];
+    if(!record)throw new Error("No hay modificaciones recientes que deshacer.");
+    data.transactions=reverseTransactionRecord(data.transactions,record,data.accounts,data.categories);
+    data.settings.transactionHistory=history.slice(1);
   });
 }
-
+export async function deleteTransaction(id:string) { await deleteTransactions([id]); }
+export async function deleteTransactions(ids:string[]) {
+  await updateVaultData(data=>{
+    const expanded=new Set(ids);
+    for(const row of data.transactions)if(expanded.has(row.id)&&row.transferPairId)expanded.add(row.transferPairId);
+    writeJournal(data,data.transactions.filter(row=>!expanded.has(row.id)), "Eliminar "+expanded.size+" movimientos");
+  });
+}
+export async function deleteAccountTransactions(accountId:string) {
+  await updateVaultData(data=>{
+    const expanded=new Set(data.transactions.filter(t=>t.accountId===accountId).map(t=>t.id));
+    for(const row of data.transactions)if(expanded.has(row.id)&&row.transferPairId)expanded.add(row.transferPairId);
+    writeJournal(data,data.transactions.filter(row=>!expanded.has(row.id)), "Borrar movimientos de una cuenta");
+  });
+}
+export async function setQuickAccountPreference(id:string) {
+  await updateVaultData(data=>{
+    if(id&&!data.accounts.some(a=>a.active&&a.id===id))throw new Error("Cuenta habitual no válida.");
+    const household={...data.settings.household};
+    if(id)household.quickAccountId=id;else delete household.quickAccountId;
+    data.settings.household=household;
+  });
+}
 export async function saveSettings(settings: AppSettings) {
-  await updateVaultData((data) => { data.settings = settings; });
+  await updateVaultData((data) => { data.settings = {...settings,...(data.settings.transactionHistory ? {transactionHistory:data.settings.transactionHistory}: {}), ...(data.settings.assistant ? {assistant:data.settings.assistant}: {})}; });
 }
 
 
@@ -182,4 +179,90 @@ export async function importLegacyBackup(value: unknown) {
     data.transactions = structuredClone(backup.transactions!);
     data.settings = structuredClone(backup.settings!);
   });
+}
+
+/** Apply explicitly confirmed reconciliation edits and keep the original records inside the encrypted vault. */
+export async function applyReconciliation(record: import("../types").ReconciliationRecord) {
+  await updateVaultData(data => {
+    const account = data.accounts.find(a=>a.id===record.accountId);
+    if (!account) throw new Error("Cuenta no encontrada.");
+    for (const change of record.changes) {
+      const row = change.before || change.after;
+      if (!row || row.accountId!==record.accountId || row.date<record.from || row.date>record.to) throw new Error("Movimiento fuera del ámbito de conciliación.");
+      const index=data.transactions.findIndex(t=>t.id===row.id);
+      if (change.before && (index<0 || JSON.stringify(data.transactions[index])!==JSON.stringify(change.before))) throw new Error("Un movimiento cambió. Vuelve a analizar el extracto.");
+      if (change.before?.transferPairId) throw new Error("Revisa las transferencias vinculadas desde Movimientos.");
+      if (change.after) {
+        if (change.after.id!==row.id || change.after.accountId!==record.accountId || change.after.date<record.from||change.after.date>record.to || !Number.isFinite(change.after.amount)||!change.after.amount) throw new Error("Corrección no válida.");
+        if (index<0) data.transactions.push(change.after);
+        else if (change.before) data.transactions[index]=change.after;
+        else throw new Error("Movimiento ya existente.");
+      } else if (index>=0) data.transactions.splice(index,1);
+    }
+    if(record.checkpointAfter) {
+      const currentOpening=balanceAt(account,data.transactions,dayBefore(record.from));
+      const currentMovementCents=data.transactions.filter(t=>t.accountId===account.id&&t.date>=record.from&&t.date<=record.to).reduce((sum,t)=>sum+cents(t.amount),0);
+      if(cents(currentOpening)+currentMovementCents!==cents(record.checkpointAfter.balance))throw new Error("El saldo cambió durante la revisión. Analiza nuevamente el extracto.");
+      if(account.reconciledDate && account.reconciledDate>record.to) throw new Error("Existe una conciliación posterior.");
+      if (account.reconciledBalance!=null || account.reconciledDate) {
+        record.checkpointBefore = {
+          ...(account.reconciledBalance!=null?{balance:account.reconciledBalance}:{}),
+          ...(account.reconciledDate?{date:account.reconciledDate}:{})
+        };
+      }
+      account.reconciledBalance=record.checkpointAfter.balance;
+      account.reconciledDate=record.checkpointAfter.date;
+    }
+    data.settings.reconciliationHistory=[record,...(data.settings.reconciliationHistory||[])];
+  });
+}
+export async function undoReconciliation(id:string) {
+  await updateVaultData(data=>{
+    const history=data.settings.reconciliationHistory||[];
+    const record=history[0];
+    if(!record || record.id!==id) throw new Error("Deshaz las conciliaciones en orden, empezando por la última.");
+    const account=data.accounts.find(a=>a.id===record.accountId);
+    if(!account)throw new Error("Cuenta no encontrada.");
+    for(const c of record.changes){
+      const row=c.after||c.before!;
+      const index=data.transactions.findIndex(t=>t.id===row.id);
+      if(c.after && (index<0||JSON.stringify(data.transactions[index])!==JSON.stringify(c.after)))throw new Error("Un movimiento fue modificado después. No se puede deshacer de manera segura.");
+      if(!c.after && index>=0)throw new Error("Movimiento restaurado previamente.");
+      if(c.before){ if(index>=0)data.transactions[index]=c.before;else data.transactions.push(c.before); }
+      else if(index>=0)data.transactions.splice(index,1);
+    }
+    if(record.checkpointAfter){
+      if(account.reconciledDate!==record.checkpointAfter.date||account.reconciledBalance!==record.checkpointAfter.balance)throw new Error("El saldo conciliado cambió después.");
+      delete account.reconciledBalance;delete account.reconciledDate;
+      if(record.checkpointBefore?.balance!==undefined)account.reconciledBalance=record.checkpointBefore.balance;
+      if(record.checkpointBefore?.date)account.reconciledDate=record.checkpointBefore.date;
+    }
+    data.settings.reconciliationHistory=history.slice(1);
+  });
+}
+
+/** Single encrypted commit: no partial writes if any proposed instruction fails. */
+export async function executeAssistantActions(actions:AgentAction[],snapshot:string,input:string) {
+  let summaries:string[]=[];
+  await updateVaultData(data=>{
+    if(agentSnapshot(data)!==snapshot)throw new Error("Los datos han cambiado desde la propuesta. Vuelve a interpretarla antes de guardar.");
+    const {next,summaries:result}=applyAgentActions(data,actions);
+    summaries=result;
+    data.accounts=next.accounts;data.categories=next.categories;data.transactions=next.transactions;data.settings=next.settings;
+    const assistant=data.settings.assistant??{provider:"rules" as const,model:""};
+    data.settings.assistant={...assistant,history:[...(assistant.history||[]),{input:input.slice(0,2000),reply:("Guardado:\n"+result.join("\n")).slice(0,4000)}].slice(-12)};
+  });
+  return summaries;
+}
+export async function saveAssistantConfig(config:AgentConfig) {
+  await updateVaultData(data=>{data.settings.assistant={...data.settings.assistant,...config};});
+}
+export async function saveAssistantTurn(turn:AgentTurn) {
+  await updateVaultData(data=>{
+    const a=data.settings.assistant??{provider:"rules" as const,model:""};
+    data.settings.assistant={...a,history:[...(a.history||[]),{input:turn.input.slice(0,2000),reply:turn.reply.slice(0,4000)}].slice(-12)};
+  });
+}
+export async function clearAssistantHistory() {
+  await updateVaultData(data=>{if(data.settings.assistant)data.settings.assistant.history=[];});
 }
